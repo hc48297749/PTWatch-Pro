@@ -1,0 +1,74 @@
+name: publish-offline-arm64-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to rebuild
+        required: true
+        default: v2.0.1
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-offline-arm64-release.yml']
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || 'v2.0.1' }}
+    steps:
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and verify ARM64 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${RELEASE_TAG#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$version"
+          docker pull --platform linux/arm64 "$image"
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "arm64"
+          docker run --rm --platform linux/arm64 --entrypoint /bin/sh "$image" -c '
+            machine="$(od -An -t u2 -j 18 -N 2 /usr/local/bin/ptwatch | tr -d " ")"
+            test "$machine" = "183"
+          '
+          test "$(docker run --rm --platform linux/arm64 "$image" version)" = "$version"
+      - name: Verify container startup and health
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$version"
+          docker run -d --name ptwatch-arm64-smoke --platform linux/arm64 -p 127.0.0.1:18080:8000 "$image"
+          trap 'docker logs ptwatch-arm64-smoke || true; docker rm -f ptwatch-arm64-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null; then
+              exit 0
+            fi
+            test "$(docker inspect --format '{{.State.Running}}' ptwatch-arm64-smoke)" = "true"
+            sleep 1
+          done
+          exit 1
+      - name: Save and upload verified direct-import TAR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$version"
+          archive="PTWatch-Pro-v${version}-Docker-arm64.tar"
+          mkdir -p dist
+          docker save -o "dist/$archive" "$image"
+          sha256sum "dist/$archive" > "dist/$archive.sha256"
+          gh release upload "$RELEASE_TAG" "dist/$archive" "dist/$archive.sha256" --clobber
+

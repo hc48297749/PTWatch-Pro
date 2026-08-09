@@ -172,4 +172,5 @@ jobs:
       - name: Upload verified offline image to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: gh release upload "$GITHUB_REF_NAME" dist/PTWatch-Pro-*-Docker-arm64.tar dist/PTWatch-Pro-*-Docker-arm64.tar.sha256 --clobber
