@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  publish-amd64-tar:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish direct-import Docker TAR'
+  publish-arm64-tar:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish ARM64 direct-import Docker TAR'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -19,14 +19,14 @@ jobs:
     env:
       IMAGE: ghcr.io/hc48297749/ptwatch-pro:2.0.0
       RELEASE_TAG: v2.0.0
-      ARCHIVE: PTWatch-Pro-v2.0.0-Docker-amd64.tar
+      ARCHIVE: PTWatch-Pro-v2.0.0-Docker-arm64.tar
     steps:
       - uses: actions/checkout@v4
-      - name: Pull and verify amd64 image
+      - name: Pull and verify arm64 image
         run: |
           set -euo pipefail
-          docker pull --platform linux/amd64 "$IMAGE"
-          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "amd64"
+          docker pull --platform linux/arm64 "$IMAGE"
+          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "arm64"
       - name: Save direct-import TAR
         run: |
           set -euo pipefail
