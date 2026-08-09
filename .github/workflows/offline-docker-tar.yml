@@ -1,0 +1,39 @@
+name: publish-direct-import-docker-tar
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/offline-docker-tar.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  publish-amd64-tar:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish direct-import Docker TAR'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    env:
+      IMAGE: ghcr.io/hc48297749/ptwatch-pro:2.0.0
+      RELEASE_TAG: v2.0.0
+      ARCHIVE: PTWatch-Pro-v2.0.0-Docker-amd64.tar
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull and verify amd64 image
+        run: |
+          set -euo pipefail
+          docker pull --platform linux/amd64 "$IMAGE"
+          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE")" = "amd64"
+      - name: Save direct-import TAR
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          docker save -o "dist/$ARCHIVE" "$IMAGE"
+          sha256sum "dist/$ARCHIVE" > "dist/$ARCHIVE.sha256"
+      - name: Upload to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" "dist/$ARCHIVE" "dist/$ARCHIVE.sha256" --clobber
