@@ -1,0 +1,64 @@
+name: rebuild-release-assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        default: v2.0.0
+
+permissions:
+  contents: read
+
+jobs:
+  release-assets:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: go mod tidy
+      - name: Build release packages
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist/stage/windows dist/stage/linux-amd64 dist/stage/linux-arm64
+
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/stage/windows/ptwatch.exe ./cmd/ptwatch
+          cp scripts/windows/tray.ps1 scripts/windows/start-portable.cmd scripts/windows/install-service.ps1 scripts/windows/uninstall-service.ps1 dist/stage/windows/
+          cp README.md config.example.json LICENSE dist/stage/windows/
+          cp -r docs dist/stage/windows/
+          (cd dist/stage/windows && zip -9 -r "../../PTWatch-Pro-v${version}-Windows-x64-Portable.zip" .)
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/stage/linux-amd64/ptwatch ./cmd/ptwatch
+          cp README.md config.example.json LICENSE docker-compose.yml dist/stage/linux-amd64/
+          cp -r docs deploy dist/stage/linux-amd64/
+          tar -C dist/stage/linux-amd64 -czf "dist/PTWatch-Pro-v${version}-Linux-amd64.tar.gz" .
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/stage/linux-arm64/ptwatch ./cmd/ptwatch
+          cp README.md config.example.json LICENSE docker-compose.yml dist/stage/linux-arm64/
+          cp -r docs deploy dist/stage/linux-arm64/
+          tar -C dist/stage/linux-arm64 -czf "dist/PTWatch-Pro-v${version}-Linux-arm64.tar.gz" .
+
+          rm -rf dist/stage
+          (cd dist && sha256sum PTWatch-Pro-v${version}-* > "PTWatch-Pro-v${version}-SHA256SUMS.txt")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PTWatch-Pro-${{ inputs.tag }}
+          path: dist/PTWatch-Pro-*
+          if-no-files-found: error
+      - name: Upload assets to existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: gh release upload "$RELEASE_TAG" dist/PTWatch-Pro-* --clobber
