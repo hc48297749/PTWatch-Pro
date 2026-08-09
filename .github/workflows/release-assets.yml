@@ -1,6 +1,9 @@
 name: rebuild-release-assets
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-assets.yml']
   workflow_dispatch:
     inputs:
       tag:
@@ -13,13 +16,14 @@ permissions:
 
 jobs:
   release-assets:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Run v2.0.0 asset repair'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ github.event.inputs.tag || 'v2.0.0' }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.x'
@@ -28,7 +32,7 @@ jobs:
       - name: Build release packages
         shell: bash
         env:
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || 'v2.0.0' }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
@@ -54,11 +58,11 @@ jobs:
           (cd dist && sha256sum PTWatch-Pro-v${version}-* > "PTWatch-Pro-v${version}-SHA256SUMS.txt")
       - uses: actions/upload-artifact@v4
         with:
-          name: PTWatch-Pro-${{ inputs.tag }}
+          name: PTWatch-Pro-${{ github.event.inputs.tag || 'v2.0.0' }}
           path: dist/PTWatch-Pro-*
           if-no-files-found: error
       - name: Upload assets to existing release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || 'v2.0.0' }}
         run: gh release upload "$RELEASE_TAG" dist/PTWatch-Pro-* --clobber
