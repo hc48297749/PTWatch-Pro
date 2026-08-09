@@ -24,39 +24,43 @@ type Site struct {
 }
 
 type Stat struct {
-	SiteID      string    `json:"site_id"`
-	At          time.Time `json:"at"`
-	Username    string    `json:"username,omitempty"`
-	Uploaded    int64     `json:"uploaded"`
-	Downloaded  int64     `json:"downloaded"`
-	Ratio       float64   `json:"ratio"`
-	RatioInf    bool      `json:"ratio_inf,omitempty"`
-	Bonus       float64   `json:"bonus"`
-	Seeding     int       `json:"seeding"`
-	SeedingSize int64     `json:"seeding_size"`
-	UserLevel   string    `json:"user_level,omitempty"`
-	UID         string    `json:"uid,omitempty"`
-	RawNote     string    `json:"raw_note,omitempty"`
+	SiteID           string    `json:"site_id"`
+	At               time.Time `json:"at"`
+	Username         string    `json:"username,omitempty"`
+	Uploaded         int64     `json:"uploaded"`
+	Downloaded       int64     `json:"downloaded"`
+	Ratio            float64   `json:"ratio"`
+	RatioInf         bool      `json:"ratio_inf,omitempty"`
+	Bonus            float64   `json:"bonus"`
+	Seeding          int       `json:"seeding"`
+	SeedingSize      int64     `json:"seeding_size"`
+	SeedingKnown     bool      `json:"seeding_known"`
+	SeedingSizeKnown bool      `json:"seeding_size_known"`
+	UserLevel        string    `json:"user_level,omitempty"`
+	UID              string    `json:"uid,omitempty"`
+	RawNote          string    `json:"raw_note,omitempty"`
 }
 
 type Snapshot struct {
-	ID          int64     `json:"id"`
-	SiteID      string    `json:"site_id"`
-	CollectedAt time.Time `json:"collected_at"`
-	Uploaded    int64     `json:"uploaded"`
-	Downloaded  int64     `json:"downloaded"`
-	Seeding     int       `json:"seeding"`
-	SeedingSize int64     `json:"seeding_size"`
-	Bonus       float64   `json:"bonus"`
-	Ratio       float64   `json:"ratio"`
-	RatioInf    bool      `json:"ratio_inf"`
-	UserLevel   string    `json:"user_level,omitempty"`
-	Username    string    `json:"username,omitempty"`
-	UID         string    `json:"uid,omitempty"`
-	Status      string    `json:"status"`
-	Valid       bool      `json:"valid"`
-	Error       string    `json:"error,omitempty"`
-	Source      string    `json:"source,omitempty"`
+	ID               int64     `json:"id"`
+	SiteID           string    `json:"site_id"`
+	CollectedAt      time.Time `json:"collected_at"`
+	Uploaded         int64     `json:"uploaded"`
+	Downloaded       int64     `json:"downloaded"`
+	Seeding          int       `json:"seeding"`
+	SeedingSize      int64     `json:"seeding_size"`
+	SeedingKnown     bool      `json:"seeding_known"`
+	SeedingSizeKnown bool      `json:"seeding_size_known"`
+	Bonus            float64   `json:"bonus"`
+	Ratio            float64   `json:"ratio"`
+	RatioInf         bool      `json:"ratio_inf"`
+	UserLevel        string    `json:"user_level,omitempty"`
+	Username         string    `json:"username,omitempty"`
+	UID              string    `json:"uid,omitempty"`
+	Status           string    `json:"status"`
+	Valid            bool      `json:"valid"`
+	Error            string    `json:"error,omitempty"`
+	Source           string    `json:"source,omitempty"`
 }
 
 type Alert struct {
@@ -110,6 +114,7 @@ type SiteSnapshot struct {
 	Stat          *Stat
 	TodayUpload   int64
 	TodayDownload int64
+	TodayKnown    bool
 }
 
 type DashboardSummary struct {
@@ -118,5 +123,12 @@ type DashboardSummary struct {
 	AttentionSites int
 	TodayUpload    int64
 	TodayDownload  int64
+	TodayKnown     bool
 	LastSync       time.Time
+}
+
+type TrafficDelta struct {
+	Upload   int64
+	Download int64
+	Known    bool
 }

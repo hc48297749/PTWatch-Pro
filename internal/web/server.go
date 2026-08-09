@@ -419,7 +419,13 @@ func (s *Server) dashboardData(r *http.Request) (PageData, error) {
 	if err != nil {
 		return d, err
 	}
-	deltas, err := s.app.Store.TodayDeltas(time.Now())
+	now := time.Now()
+	if settings, e := s.app.Store.LoadSettings(); e == nil {
+		if loc, e := time.LoadLocation(settings.Timezone); e == nil {
+			now = now.In(loc)
+		}
+	}
+	deltas, err := s.app.Store.TodayDeltas(now)
 	if err != nil {
 		return d, err
 	}
@@ -431,9 +437,12 @@ func (s *Server) dashboardData(r *http.Request) (PageData, error) {
 			stp = &copy
 		}
 		delta := deltas[site.ID]
-		d.Sites = append(d.Sites, model.SiteSnapshot{Site: site, Stat: stp, TodayUpload: delta[0], TodayDownload: delta[1]})
-		sum.TodayUpload += delta[0]
-		sum.TodayDownload += delta[1]
+		d.Sites = append(d.Sites, model.SiteSnapshot{Site: site, Stat: stp, TodayUpload: delta.Upload, TodayDownload: delta.Download, TodayKnown: delta.Known})
+		if delta.Known {
+			sum.TodayUpload += delta.Upload
+			sum.TodayDownload += delta.Download
+			sum.TodayKnown = true
+		}
 		if site.LastStatus == "ok" {
 			sum.HealthySites++
 		} else {
@@ -628,7 +637,7 @@ func (s *Server) handleSiteDelete(w http.ResponseWriter, r *http.Request) {
 		redirectFlash(w, r, "/sites", err.Error(), "error")
 		return
 	}
-	redirectFlash(w, r, "/sites", "站点已删除（历史记录仍保留）", "ok")
+	redirectFlash(w, r, "/sites", "站点已删除，相关历史记录已从趋势中隐藏", "ok")
 }
 func (s *Server) handleSiteTest(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
@@ -721,7 +730,7 @@ func (s *Server) trendPayload(r *http.Request) (map[string]any, error) {
 	}
 	from, to := parseRange(r, loc)
 	var points []model.Snapshot
-	if len(wanted) == 0 || len(ids) > 0 {
+	if len(ids) > 0 {
 		points, err = s.app.Store.QuerySnapshots(ids, from, to, true)
 		if err != nil {
 			return nil, err

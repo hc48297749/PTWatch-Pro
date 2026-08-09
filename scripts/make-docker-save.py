@@ -8,8 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = ROOT / "dist" / "ptwatch-linux-arm64"
-OUT = ROOT / "dist" / "ptwatch-arm64-v2.0.0.tar"
-TAG = "ptwatch:arm64-v2.0.0"
+OUT = ROOT / "dist" / "ptwatch-arm64-v2.0.1.tar"
+TAG = "ptwatch:arm64-v2.0.1"
 
 if not BINARY.exists():
     raise SystemExit("missing dist/ptwatch-linux-arm64; run scripts/build-arm64.sh first")
@@ -47,7 +47,7 @@ config = {
         "WorkingDir": "/"
     },
     "rootfs": {"type": "layers", "diff_ids": [diff_id]},
-    "history": [{"created": created, "created_by": "PTWatch Pro source build v2.0.0"}]
+    "history": [{"created": created, "created_by": "PTWatch Pro source build v2.0.1"}]
 }
 config_raw = json.dumps(config, separators=(",", ":")).encode()
 config_id = hashlib.sha256(config_raw).hexdigest()
@@ -56,7 +56,7 @@ manifest = [{
     "RepoTags": [TAG],
     "Layers": [layer_id + "/layer.tar"]
 }]
-repositories = {"ptwatch": {"arm64-v2.0.0": layer_id}}
+repositories = {"ptwatch": {"arm64-v2.0.1": layer_id}}
 layer_meta = {
     "id": layer_id,
     "created": created,

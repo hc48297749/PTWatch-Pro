@@ -14,4 +14,8 @@ func TestAnomalyReason(t *testing.T) {
 	if got := anomalyReason(prev, model.Snapshot{Uploaded: 1100, Downloaded: 520, Seeding: 11, SeedingSize: 120}, 20); got != "" {
 		t.Fatalf("unexpected anomaly %q", got)
 	}
+	knownZero := model.Snapshot{Uploaded: 1100, Downloaded: 520, SeedingKnown: true, SeedingSizeKnown: true}
+	if got := anomalyReason(prev, knownZero, 20); got != "" {
+		t.Fatalf("a confirmed zero seeding count is valid, got %q", got)
+	}
 }

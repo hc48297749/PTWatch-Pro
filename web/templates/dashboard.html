@@ -25,8 +25,8 @@
 </section>
 
 <section class="summary-grid">
-  <div class="summary-card up"><span class="summary-icon">↑</span><div><small>今日上传</small><strong>+{{bytes .Summary.TodayUpload}}</strong><em>所有站点合计</em></div></div>
-  <div class="summary-card down"><span class="summary-icon">↓</span><div><small>今日下载</small><strong>+{{bytes .Summary.TodayDownload}}</strong><em>所有站点合计</em></div></div>
+  <div class="summary-card up"><span class="summary-icon">↑</span><div><small>今日上传</small><strong>{{if .Summary.TodayKnown}}+{{bytes .Summary.TodayUpload}}{{else}}—{{end}}</strong><em>{{if .Summary.TodayKnown}}所有站点合计{{else}}等待第二次有效采集{{end}}</em></div></div>
+  <div class="summary-card down"><span class="summary-icon">↓</span><div><small>今日下载</small><strong>{{if .Summary.TodayKnown}}+{{bytes .Summary.TodayDownload}}{{else}}—{{end}}</strong><em>{{if .Summary.TodayKnown}}所有站点合计{{else}}等待第二次有效采集{{end}}</em></div></div>
   <div class="summary-card health"><span class="summary-icon">●</span><div><small>站点健康</small><strong>{{.Summary.HealthySites}} / {{.Summary.TotalSites}}</strong><em>{{.Summary.AttentionSites}} 个需要关注</em></div></div>
   <div class="summary-card sync"><span class="summary-icon">↻</span><div><small>最近同步</small><strong>{{timeAgo .Summary.LastSync}}</strong><em>自动采集持续运行</em></div></div>
 </section>
@@ -53,8 +53,8 @@
     <div class="metric metric-down"><small>总下载</small><strong>{{if .Stat}}{{bytes .Stat.Downloaded}}{{else}}—{{end}}</strong></div>
     <div class="metric metric-ratio"><small>分享率</small><strong>{{if .Stat}}{{ratio .Stat}}{{else}}—{{end}}</strong></div>
     <div class="metric metric-bonus"><small>魔力值</small><strong>{{if .Stat}}{{number .Stat.Bonus}}{{else}}—{{end}}</strong></div>
-    <div class="metric metric-seed"><small>做种数</small><strong>{{if .Stat}}{{.Stat.Seeding}}{{else}}—{{end}}</strong></div>
-    <div class="metric metric-today"><small>今日上传</small><strong>+{{bytes .TodayUpload}}</strong></div>
+    <div class="metric metric-seed"><small>做种数</small><strong>{{if .Stat}}{{if .Stat.SeedingKnown}}{{.Stat.Seeding}}{{else}}—{{end}}{{else}}—{{end}}</strong></div>
+    <div class="metric metric-today"><small>今日上传</small><strong>{{if .TodayKnown}}+{{bytes .TodayUpload}}{{else}}等待基线{{end}}</strong></div>
   </div>
   {{if .Site.LastError}}<div class="error-line">{{.Site.LastError}}</div>{{end}}
   <div class="card-footer">

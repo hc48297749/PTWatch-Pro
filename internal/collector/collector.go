@@ -262,8 +262,10 @@ func parseStats(site model.Site, body []byte, desc, generic model.PluginDescript
 	down := parseSize(firstMatch(fields["downloaded"], raw, plain))
 	ratio, inf := parseRatio(firstMatch(fields["ratio"], raw, plain))
 	bonus := parseNumber(firstMatch(fields["bonus"], raw, plain))
-	seed := int(parseNumber(firstMatch(fields["seeding"], raw, plain)))
-	seedSize := parseSize(firstMatch(fields["seeding_size"], raw, plain))
+	seedRaw := firstMatch(fields["seeding"], raw, plain)
+	seedSizeRaw := firstMatch(fields["seeding_size"], raw, plain)
+	seed := int(parseNumber(seedRaw))
+	seedSize := parseSize(seedSizeRaw)
 	level := strings.TrimSpace(firstMatch(fields["user_level"], raw, plain))
 	uid := strings.TrimSpace(firstMatch(fields["uid"], raw, plain))
 	user := cleanUsername(firstMatch(fields["username"], raw, plain))
@@ -278,8 +280,85 @@ func parseStats(site model.Site, body []byte, desc, generic model.PluginDescript
 	return model.Stat{
 		SiteID: site.ID, At: time.Now(), Username: user,
 		Uploaded: up, Downloaded: down, Ratio: ratio, RatioInf: inf,
-		Bonus: bonus, Seeding: seed, SeedingSize: seedSize, UserLevel: level, UID: uid,
+		Bonus: bonus, Seeding: seed, SeedingSize: seedSize,
+		SeedingKnown: seedRaw != "", SeedingSizeKnown: seedSizeRaw != "",
+		UserLevel: level, UID: uid,
 	}
+}
+
+var seedingCountHTMLRE = regexp.MustCompile(`(?is)<b[^>]*>\s*([0-9][0-9,]*)\s*</b>\s*(?:条|个)?\s*(?:记录|records?|torrents?)`)
+var seedingCountTextRE = regexp.MustCompile(`(?i)([0-9][0-9,]*)\s*(?:条|个)?\s*(?:记录|records?|torrents?)`)
+var seedingSizeRE = regexp.MustCompile(`(?i)(?:总(?:计)?(?:大小|体积)|total\s*(?:size|volume))\s*[:：]?\s*([0-9.,]+\s*(?:KiB|MiB|GiB|TiB|PiB|KB|MB|GB|TB|PB|B))`)
+var noSeedingRecordRE = regexp.MustCompile(`(?i)(?:没有|暂无|无)\s*(?:相关)?\s*(?:记录|做种|种子)|no\s+(?:seeding\s+)?(?:records?|torrents?)`)
+
+func parseSeedingSummary(body []byte) (count int, size int64, countKnown, sizeKnown bool) {
+	raw := string(body)
+	plain := strings.TrimSpace(plainText(body))
+	match := seedingCountHTMLRE.FindStringSubmatch(raw)
+	if len(match) < 2 {
+		match = seedingCountTextRE.FindStringSubmatch(plain)
+	}
+	if len(match) >= 2 {
+		count = int(parseNumber(match[1]))
+		countKnown = true
+	} else if noSeedingRecordRE.MatchString(plain) {
+		countKnown = true
+		sizeKnown = true
+	}
+	if match := seedingSizeRE.FindStringSubmatch(plain); len(match) >= 2 {
+		size = parseSize(match[1])
+		sizeKnown = true
+	}
+	if countKnown && count == 0 {
+		sizeKnown = true
+	}
+	return
+}
+
+func uidFromURLish(raw string) string {
+	raw = strings.TrimSpace(html.UnescapeString(raw))
+	if raw == "" {
+		return ""
+	}
+	if u, err := url.Parse(raw); err == nil {
+		for _, key := range []string{"id", "userid", "user_id"} {
+			if id := strings.TrimSpace(u.Query().Get(key)); id != "" {
+				if _, err := strconv.ParseUint(id, 10, 64); err == nil {
+					return id
+				}
+			}
+		}
+	}
+	if match := regexp.MustCompile(`(?i)/users?/([0-9]+)`).FindStringSubmatch(raw); len(match) >= 2 {
+		return match[1]
+	}
+	return ""
+}
+
+func (c *Collector) enrichSeeding(ctx context.Context, base, cookie string, stat model.Stat, desc, generic model.PluginDescriptor) model.Stat {
+	if stat.UID == "" || (stat.SeedingKnown && stat.SeedingSizeKnown) {
+		return stat
+	}
+	target, err := joinURL(base, "/getusertorrentlistajax.php?userid="+url.QueryEscape(stat.UID)+"&type=seeding")
+	if err != nil {
+		return stat
+	}
+	seedCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	body, status, finalURL, err := c.request(seedCtx, target, cookie, http.MethodGet)
+	if err != nil || status < 200 || status >= 400 || looksLikeLogin(body, finalURL, desc, generic) {
+		return stat
+	}
+	count, size, countKnown, sizeKnown := parseSeedingSummary(body)
+	if countKnown {
+		stat.Seeding = count
+		stat.SeedingKnown = true
+	}
+	if sizeKnown {
+		stat.SeedingSize = size
+		stat.SeedingSizeKnown = true
+	}
+	return stat
 }
 
 func hasUsefulStats(st model.Stat) bool {
@@ -340,6 +419,12 @@ func (c *Collector) TestAndCollect(ctx context.Context, site model.Site) (TestRe
 			usedPath = "/"
 		}
 	}
+	if uid := uidFromURLish(usedPath); uid != "" {
+		stat.UID = uid
+	} else if uid := uidFromURLish(finalURL); uid != "" {
+		stat.UID = uid
+	}
+	stat = c.enrichSeeding(ctx, base, cookie, stat, desc, generic)
 	if !hasUsefulStats(stat) {
 		return TestResult{
 			Stat: stat, HTTPStatus: status, FinalURL: finalURL, UsedPath: usedPath,

@@ -79,14 +79,60 @@ func (s *Store) Close() error {
 func (s *Store) migrate() error {
 	stmts := []string{`PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, `PRAGMA busy_timeout=5000`, `PRAGMA foreign_keys=ON`,
 		`CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT,site_id TEXT NOT NULL,collected_at TEXT NOT NULL,uploaded INTEGER NOT NULL DEFAULT 0,downloaded INTEGER NOT NULL DEFAULT 0,seeding INTEGER NOT NULL DEFAULT 0,seeding_size INTEGER NOT NULL DEFAULT 0,bonus REAL NOT NULL DEFAULT 0,ratio REAL NOT NULL DEFAULT 0,ratio_inf INTEGER NOT NULL DEFAULT 0,user_level TEXT NOT NULL DEFAULT '',username TEXT NOT NULL DEFAULT '',uid TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'ok',valid INTEGER NOT NULL DEFAULT 1,error TEXT NOT NULL DEFAULT '',source TEXT NOT NULL DEFAULT 'collector')`,
+		`CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT,site_id TEXT NOT NULL,collected_at TEXT NOT NULL,uploaded INTEGER NOT NULL DEFAULT 0,downloaded INTEGER NOT NULL DEFAULT 0,seeding INTEGER NOT NULL DEFAULT 0,seeding_size INTEGER NOT NULL DEFAULT 0,seeding_known INTEGER NOT NULL DEFAULT 0,seeding_size_known INTEGER NOT NULL DEFAULT 0,bonus REAL NOT NULL DEFAULT 0,ratio REAL NOT NULL DEFAULT 0,ratio_inf INTEGER NOT NULL DEFAULT 0,user_level TEXT NOT NULL DEFAULT '',username TEXT NOT NULL DEFAULT '',uid TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'ok',valid INTEGER NOT NULL DEFAULT 1,error TEXT NOT NULL DEFAULT '',source TEXT NOT NULL DEFAULT 'collector')`,
 		`CREATE INDEX IF NOT EXISTS idx_snapshots_site_time ON snapshots(site_id,collected_at)`, `CREATE INDEX IF NOT EXISTS idx_snapshots_time ON snapshots(collected_at)`, `INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'))`}
 	for _, q := range stmts {
 		if _, err := s.db.Exec(q); err != nil {
 			return fmt.Errorf("database migration: %w", err)
 		}
 	}
+	for _, column := range []struct {
+		name string
+		sql  string
+	}{
+		{"seeding_known", `ALTER TABLE snapshots ADD COLUMN seeding_known INTEGER NOT NULL DEFAULT 0`},
+		{"seeding_size_known", `ALTER TABLE snapshots ADD COLUMN seeding_size_known INTEGER NOT NULL DEFAULT 0`},
+	} {
+		has, err := s.hasSnapshotColumn(column.name)
+		if err != nil {
+			return fmt.Errorf("database migration: %w", err)
+		}
+		if !has {
+			if _, err := s.db.Exec(column.sql); err != nil {
+				return fmt.Errorf("database migration: %w", err)
+			}
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE snapshots SET seeding_known=1 WHERE seeding > 0 AND seeding_known=0`); err != nil {
+		return fmt.Errorf("database migration: %w", err)
+	}
+	if _, err := s.db.Exec(`UPDATE snapshots SET seeding_size_known=1 WHERE seeding_size > 0 AND seeding_size_known=0`); err != nil {
+		return fmt.Errorf("database migration: %w", err)
+	}
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))`); err != nil {
+		return fmt.Errorf("database migration: %w", err)
+	}
 	return nil
+}
+
+func (s *Store) hasSnapshotColumn(name string) (bool, error) {
+	rows, err := s.db.Query(`PRAGMA table_info(snapshots)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notnull, pk int
+		var columnName, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &columnName, &columnType, &notnull, &defaultValue, &pk); err != nil {
+			return false, err
+		}
+		if columnName == name {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func atomicWrite(path string, b []byte, mode os.FileMode) error {
@@ -229,7 +275,7 @@ func appendJSONLine(path string, v any) error {
 }
 
 func (s *Store) AppendStat(v model.Stat) error {
-	return s.AppendSnapshot(model.Snapshot{SiteID: v.SiteID, CollectedAt: v.At, Uploaded: v.Uploaded, Downloaded: v.Downloaded, Seeding: v.Seeding, SeedingSize: v.SeedingSize, Bonus: v.Bonus, Ratio: v.Ratio, RatioInf: v.RatioInf, UserLevel: v.UserLevel, Username: v.Username, UID: v.UID, Status: "ok", Valid: true, Source: "collector"})
+	return s.AppendSnapshot(model.Snapshot{SiteID: v.SiteID, CollectedAt: v.At, Uploaded: v.Uploaded, Downloaded: v.Downloaded, Seeding: v.Seeding, SeedingSize: v.SeedingSize, SeedingKnown: v.SeedingKnown || v.Seeding > 0, SeedingSizeKnown: v.SeedingSizeKnown || v.SeedingSize > 0, Bonus: v.Bonus, Ratio: v.Ratio, RatioInf: v.RatioInf, UserLevel: v.UserLevel, Username: v.Username, UID: v.UID, Status: "ok", Valid: true, Source: "collector"})
 }
 
 func boolInt(v bool) int {
@@ -251,7 +297,7 @@ func (s *Store) AppendSnapshot(v model.Snapshot) error {
 	if v.Source == "" {
 		v.Source = "collector"
 	}
-	_, err := s.db.Exec(`INSERT INTO snapshots(site_id,collected_at,uploaded,downloaded,seeding,seeding_size,bonus,ratio,ratio_inf,user_level,username,uid,status,valid,error,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, v.SiteID, v.CollectedAt.Format(time.RFC3339Nano), v.Uploaded, v.Downloaded, v.Seeding, v.SeedingSize, v.Bonus, v.Ratio, boolInt(v.RatioInf), v.UserLevel, v.Username, v.UID, v.Status, boolInt(v.Valid), v.Error, v.Source)
+	_, err := s.db.Exec(`INSERT INTO snapshots(site_id,collected_at,uploaded,downloaded,seeding,seeding_size,seeding_known,seeding_size_known,bonus,ratio,ratio_inf,user_level,username,uid,status,valid,error,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, v.SiteID, v.CollectedAt.Format(time.RFC3339Nano), v.Uploaded, v.Downloaded, v.Seeding, v.SeedingSize, boolInt(v.SeedingKnown), boolInt(v.SeedingSizeKnown), v.Bonus, v.Ratio, boolInt(v.RatioInf), v.UserLevel, v.Username, v.UID, v.Status, boolInt(v.Valid), v.Error, v.Source)
 	return err
 }
 
@@ -296,11 +342,11 @@ func readJSONLines[T any](path string, max int) ([]T, error) {
 }
 
 func (s *Store) ReadStats(max int) ([]model.Stat, error) {
-	q := `SELECT site_id,collected_at,username,uploaded,downloaded,ratio,ratio_inf,bonus,seeding,seeding_size,user_level,uid FROM snapshots WHERE valid=1 ORDER BY collected_at`
+	q := `SELECT site_id,collected_at,username,uploaded,downloaded,ratio,ratio_inf,bonus,seeding,seeding_size,seeding_known,seeding_size_known,user_level,uid FROM snapshots WHERE valid=1 ORDER BY collected_at`
 	var rows *sql.Rows
 	var err error
 	if max > 0 {
-		q = `SELECT site_id,collected_at,username,uploaded,downloaded,ratio,ratio_inf,bonus,seeding,seeding_size,user_level,uid FROM (SELECT * FROM snapshots WHERE valid=1 ORDER BY collected_at DESC LIMIT ?) ORDER BY collected_at`
+		q = `SELECT site_id,collected_at,username,uploaded,downloaded,ratio,ratio_inf,bonus,seeding,seeding_size,seeding_known,seeding_size_known,user_level,uid FROM (SELECT * FROM snapshots WHERE valid=1 ORDER BY collected_at DESC LIMIT ?) ORDER BY collected_at`
 		rows, err = s.db.Query(q, max)
 	} else {
 		rows, err = s.db.Query(q)
@@ -313,12 +359,14 @@ func (s *Store) ReadStats(max int) ([]model.Stat, error) {
 	for rows.Next() {
 		var st model.Stat
 		var raw string
-		var inf int
-		if err := rows.Scan(&st.SiteID, &raw, &st.Username, &st.Uploaded, &st.Downloaded, &st.Ratio, &inf, &st.Bonus, &st.Seeding, &st.SeedingSize, &st.UserLevel, &st.UID); err != nil {
+		var inf, seedKnown, seedSizeKnown int
+		if err := rows.Scan(&st.SiteID, &raw, &st.Username, &st.Uploaded, &st.Downloaded, &st.Ratio, &inf, &st.Bonus, &st.Seeding, &st.SeedingSize, &seedKnown, &seedSizeKnown, &st.UserLevel, &st.UID); err != nil {
 			return nil, err
 		}
 		st.At, _ = time.Parse(time.RFC3339Nano, raw)
 		st.RatioInf = inf != 0
+		st.SeedingKnown = seedKnown != 0
+		st.SeedingSizeKnown = seedSizeKnown != 0
 		out = append(out, st)
 	}
 	return out, rows.Err()
@@ -338,7 +386,7 @@ func (s *Store) QuerySnapshots(siteIDs []string, from, to time.Time, includeInva
 		}
 		where = append(where, "site_id IN ("+strings.Join(marks, ",")+")")
 	}
-	q := `SELECT id,site_id,collected_at,uploaded,downloaded,seeding,seeding_size,bonus,ratio,ratio_inf,user_level,username,uid,status,valid,error,source FROM snapshots WHERE ` + strings.Join(where, " AND ") + ` ORDER BY collected_at`
+	q := `SELECT id,site_id,collected_at,uploaded,downloaded,seeding,seeding_size,seeding_known,seeding_size_known,bonus,ratio,ratio_inf,user_level,username,uid,status,valid,error,source FROM snapshots WHERE ` + strings.Join(where, " AND ") + ` ORDER BY collected_at`
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -348,28 +396,30 @@ func (s *Store) QuerySnapshots(siteIDs []string, from, to time.Time, includeInva
 	for rows.Next() {
 		var x model.Snapshot
 		var raw string
-		var inf, valid int
-		if err := rows.Scan(&x.ID, &x.SiteID, &raw, &x.Uploaded, &x.Downloaded, &x.Seeding, &x.SeedingSize, &x.Bonus, &x.Ratio, &inf, &x.UserLevel, &x.Username, &x.UID, &x.Status, &valid, &x.Error, &x.Source); err != nil {
+		var inf, valid, seedKnown, seedSizeKnown int
+		if err := rows.Scan(&x.ID, &x.SiteID, &raw, &x.Uploaded, &x.Downloaded, &x.Seeding, &x.SeedingSize, &seedKnown, &seedSizeKnown, &x.Bonus, &x.Ratio, &inf, &x.UserLevel, &x.Username, &x.UID, &x.Status, &valid, &x.Error, &x.Source); err != nil {
 			return nil, err
 		}
 		x.CollectedAt, _ = time.Parse(time.RFC3339Nano, raw)
 		x.RatioInf = inf != 0
 		x.Valid = valid != 0
+		x.SeedingKnown = seedKnown != 0
+		x.SeedingSizeKnown = seedSizeKnown != 0
 		out = append(out, x)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) LatestSnapshot(siteID string, validOnly bool) (model.Snapshot, bool, error) {
-	q := `SELECT id,site_id,collected_at,uploaded,downloaded,seeding,seeding_size,bonus,ratio,ratio_inf,user_level,username,uid,status,valid,error,source FROM snapshots WHERE site_id=?`
+	q := `SELECT id,site_id,collected_at,uploaded,downloaded,seeding,seeding_size,seeding_known,seeding_size_known,bonus,ratio,ratio_inf,user_level,username,uid,status,valid,error,source FROM snapshots WHERE site_id=?`
 	if validOnly {
 		q += ` AND valid=1`
 	}
 	q += ` ORDER BY collected_at DESC LIMIT 1`
 	var x model.Snapshot
 	var raw string
-	var inf, valid int
-	err := s.db.QueryRow(q, siteID).Scan(&x.ID, &x.SiteID, &raw, &x.Uploaded, &x.Downloaded, &x.Seeding, &x.SeedingSize, &x.Bonus, &x.Ratio, &inf, &x.UserLevel, &x.Username, &x.UID, &x.Status, &valid, &x.Error, &x.Source)
+	var inf, valid, seedKnown, seedSizeKnown int
+	err := s.db.QueryRow(q, siteID).Scan(&x.ID, &x.SiteID, &raw, &x.Uploaded, &x.Downloaded, &x.Seeding, &x.SeedingSize, &seedKnown, &seedSizeKnown, &x.Bonus, &x.Ratio, &inf, &x.UserLevel, &x.Username, &x.UID, &x.Status, &valid, &x.Error, &x.Source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, false, nil
 	}
@@ -379,6 +429,8 @@ func (s *Store) LatestSnapshot(siteID string, validOnly bool) (model.Snapshot, b
 	x.CollectedAt, _ = time.Parse(time.RFC3339Nano, raw)
 	x.RatioInf = inf != 0
 	x.Valid = valid != 0
+	x.SeedingKnown = seedKnown != 0
+	x.SeedingSizeKnown = seedSizeKnown != 0
 	return x, true, nil
 }
 func (s *Store) CleanupSnapshots(days int) (int64, error) {
@@ -437,44 +489,58 @@ func (s *Store) LatestStats() (map[string]model.Stat, error) {
 	return out, nil
 }
 
-func dayKey(t time.Time) string { return t.Format("2006-01-02") }
-
-func (s *Store) TodayDeltas(now time.Time) (map[string][2]int64, error) {
+func (s *Store) TodayDeltas(now time.Time) (map[string]model.TrafficDelta, error) {
 	stats, err := s.ReadStats(0)
 	if err != nil {
 		return nil, err
 	}
-	type pair struct {
-		first, last model.Stat
-		has         bool
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	type samples struct {
+		prior, first, last model.Stat
+		hasPrior, hasToday bool
 	}
-	m := map[string]pair{}
-	key := dayKey(now)
+	m := map[string]samples{}
 	for _, st := range stats {
-		if dayKey(st.At.In(now.Location())) != key {
+		at := st.At.In(now.Location())
+		if at.After(now) {
 			continue
 		}
 		p := m[st.SiteID]
-		if !p.has || st.At.Before(p.first.At) {
-			p.first = st
+		if at.Before(start) {
+			if !p.hasPrior || st.At.After(p.prior.At) {
+				p.prior = st
+				p.hasPrior = true
+			}
+		} else {
+			if !p.hasToday || st.At.Before(p.first.At) {
+				p.first = st
+			}
+			if !p.hasToday || st.At.After(p.last.At) {
+				p.last = st
+			}
+			p.hasToday = true
 		}
-		if !p.has || st.At.After(p.last.At) {
-			p.last = st
-		}
-		p.has = true
 		m[st.SiteID] = p
 	}
-	out := map[string][2]int64{}
+	out := map[string]model.TrafficDelta{}
 	for id, p := range m {
-		up := p.last.Uploaded - p.first.Uploaded
-		down := p.last.Downloaded - p.first.Downloaded
+		if !p.hasToday {
+			continue
+		}
+		base := p.first
+		known := p.hasPrior || p.last.At.After(p.first.At)
+		if p.hasPrior {
+			base = p.prior
+		}
+		up := p.last.Uploaded - base.Uploaded
+		down := p.last.Downloaded - base.Downloaded
 		if up < 0 {
 			up = 0
 		}
 		if down < 0 {
 			down = 0
 		}
-		out[id] = [2]int64{up, down}
+		out[id] = model.TrafficDelta{Upload: up, Download: down, Known: known}
 	}
 	return out, nil
 }

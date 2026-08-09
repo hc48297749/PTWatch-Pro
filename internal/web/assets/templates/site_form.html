@@ -26,6 +26,6 @@
 </div>
 </form>
 {{if .Editing}}
-<form method="post" action="{{path "/sites/" .Site.ID "/delete"}}" class="danger-zone" onsubmit="return confirm('确认删除这个站点？历史数据会保留。')"><input type="hidden" name="_csrf" value="{{.CSRF}}"><strong>危险操作</strong><button class="btn danger">删除站点</button></form>
+<form method="post" action="{{path "/sites/" .Site.ID "/delete"}}" class="danger-zone" onsubmit="return confirm('确认删除这个站点？删除后它不会再出现在首页和趋势统计中。')"><input type="hidden" name="_csrf" value="{{.CSRF}}"><strong>危险操作</strong><button class="btn danger">删除站点</button></form>
 {{end}}
 {{end}}

@@ -1,4 +1,4 @@
-# PTWatch Pro v2.0.0 — 完整源代码
+# PTWatch Pro v2.0.1 — 完整源代码
 
 PTWatch Pro 是跨平台、自托管的 PT 站历史数据面板。浏览器负责查看、配置和导出图片，后台负责采集、SQLite 历史存储、清理、备份和定时任务。Docker 与 Windows 使用同一数据结构和界面。
 
@@ -47,7 +47,7 @@ curl http://127.0.0.1:18080/health
 多架构发布：
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.0.0 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.0.1 --push .
 ```
 
 镜像使用非 root 用户，内置健康检查、CA、时区和 Noto CJK 字体；`SIGTERM` 会等待 HTTP 与采集任务结束。所有持久数据只写 `/data`：

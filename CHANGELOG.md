@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.1
+
+- Fixed daily upload/download deltas by using the latest pre-midnight snapshot as the baseline and showing an unknown state until enough samples exist.
+- Added NexusPHP seeding count and total-size collection through the authenticated seeding-list endpoint.
+- Added explicit seeding-data validity flags so parse failures are not displayed as real zero values.
+- Excluded snapshots belonging to deleted sites from trend responses, including the empty-site case.
+- Fixed trend timezone buckets, deleted-site filtering, missing-value rendering and single-site links.
+- Added database migration and regression tests for daily deltas, seeding collection and deleted-site isolation.
+
 ## 2.0.0
 
 - Replaced JSONL history writes with migrated SQLite snapshots.

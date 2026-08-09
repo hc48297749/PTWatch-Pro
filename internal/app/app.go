@@ -18,7 +18,7 @@ import (
 	"ptwatchpro/internal/store"
 )
 
-const Version = "2.0.0"
+const Version = "2.0.1"
 
 type App struct {
 	Store           *store.Store
@@ -234,7 +234,7 @@ func (a *App) TestSite(ctx context.Context, id string, saveStat bool) (collector
 }
 
 func snapshotFromStat(v model.Stat) model.Snapshot {
-	return model.Snapshot{SiteID: v.SiteID, CollectedAt: v.At.UTC(), Uploaded: v.Uploaded, Downloaded: v.Downloaded, Seeding: v.Seeding, SeedingSize: v.SeedingSize, Bonus: v.Bonus, Ratio: v.Ratio, RatioInf: v.RatioInf, UserLevel: v.UserLevel, Username: v.Username, UID: v.UID, Status: "ok", Valid: true, Source: "collector"}
+	return model.Snapshot{SiteID: v.SiteID, CollectedAt: v.At.UTC(), Uploaded: v.Uploaded, Downloaded: v.Downloaded, Seeding: v.Seeding, SeedingSize: v.SeedingSize, SeedingKnown: v.SeedingKnown, SeedingSizeKnown: v.SeedingSizeKnown, Bonus: v.Bonus, Ratio: v.Ratio, RatioInf: v.RatioInf, UserLevel: v.UserLevel, Username: v.Username, UID: v.UID, Status: "ok", Valid: true, Source: "collector"}
 }
 func anomalyReason(prev, next model.Snapshot, dropPercent int) string {
 	if dropPercent <= 0 {
@@ -246,9 +246,6 @@ func anomalyReason(prev, next model.Snapshot, dropPercent int) string {
 	}
 	if prev.Downloaded > 0 && float64(next.Downloaded) < float64(prev.Downloaded)*threshold {
 		return "下载累计值异常下降，已从趋势中排除"
-	}
-	if prev.SeedingSize > 0 && next.SeedingSize == 0 && next.Seeding == 0 {
-		return "做种数据疑似解析失败，已从趋势中排除"
 	}
 	return ""
 }
@@ -346,6 +343,10 @@ func (a *App) DailySummary(ctx context.Context, day time.Time) error {
 	if err != nil {
 		return err
 	}
+	settings, _ := a.Store.LoadSettings()
+	if loc, e := time.LoadLocation(settings.Timezone); e == nil {
+		day = day.In(loc)
+	}
 	deltas, err := a.Store.TodayDeltas(day)
 	if err != nil {
 		return err
@@ -354,12 +355,15 @@ func (a *App) DailySummary(ctx context.Context, day time.Time) error {
 	var totalUp, totalDown int64
 	for _, site := range sites {
 		d := deltas[site.ID]
-		totalUp += d[0]
-		totalDown += d[1]
-		lines = append(lines, fmt.Sprintf("%s：上传 +%s，下载 +%s", site.Name, formatBytes(d[0]), formatBytes(d[1])))
+		if !d.Known {
+			lines = append(lines, fmt.Sprintf("%s：等待当天采集基线", site.Name))
+			continue
+		}
+		totalUp += d.Upload
+		totalDown += d.Download
+		lines = append(lines, fmt.Sprintf("%s：上传 +%s，下载 +%s", site.Name, formatBytes(d.Upload), formatBytes(d.Download)))
 	}
 	lines = append(lines, "", fmt.Sprintf("合计：上传 +%s，下载 +%s", formatBytes(totalUp), formatBytes(totalDown)))
-	settings, _ := a.Store.LoadSettings()
 	if settings.BarkEnabled {
 		return a.Bark.Send(ctx, settings.BarkServer, settings.BarkKey, "PTWatch 每日统计", strings.Join(lines, "\n"))
 	}
