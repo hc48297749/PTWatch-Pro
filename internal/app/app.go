@@ -18,7 +18,7 @@ import (
 	"ptwatchpro/internal/store"
 )
 
-const Version = "2.0.1"
+var Version = "2.1.0"
 
 type App struct {
 	Store           *store.Store

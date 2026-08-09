@@ -1,4 +1,4 @@
-# PTWatch Pro v2.0.1 — 完整源代码
+# PTWatch Pro v2.1.0 — 完整源代码
 
 PTWatch Pro 是跨平台、自托管的 PT 站历史数据面板。浏览器负责查看、配置和导出图片，后台负责采集、SQLite 历史存储、清理、备份和定时任务。Docker 与 Windows 使用同一数据结构和界面。
 
@@ -12,6 +12,7 @@ PTWatch Pro 是跨平台、自托管的 PT 站历史数据面板。浏览器负�
 - PTD 风格图片：站点履历长图、趋势总结图、月度报告图；PNG/WebP、1×/2×、竖版/横版、深浅/自定义主题、指标与隐私控制；内置 Noto Sans SC Web 字体，Windows 与 Docker 输出一致。
 - 一键刷新并测试连通性、站点插件、自动签到、分享率告警、Bark、每日摘要。
 - ZIP 备份/恢复与 Windows ↔ Docker 迁移。
+- Docker 离线原地升级：设置页上传 `.ptup`，自动校验、备份、切换与启动失败回滚。
 - `/health` 和 `/healthz`、JSON 结构化日志与按大小轮转、SIGTERM 优雅停止。
 - `PTWATCH_BASE_PATH=/ptwatch` 子路径部署；前端不写死主机、端口或目录。
 
@@ -47,7 +48,7 @@ curl http://127.0.0.1:18080/health
 多架构发布：
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.0.1 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.1.0 --push .
 ```
 
 镜像使用非 root 用户，内置健康检查、CA、时区和 Noto CJK 字体；`SIGTERM` 会等待 HTTP 与采集任务结束。所有持久数据只写 `/data`：
@@ -61,6 +62,18 @@ docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.
 ```
 
 首次密码在 `/data/initial-password.txt`，用户名为 `admin`。修改密码后该文件自动删除。
+
+### Docker 离线升级
+
+从 v2.1.0 开始，进入“系统设置 → 系统升级”，上传与设备架构匹配的 `.ptup`：
+
+```text
+PTWatch-Pro-v2.x.x-Upgrade-linux-arm64.ptup
+```
+
+程序会验证产品、版本、SHA-256、操作系统、CPU 架构和 ELF 机器码，升级前自动备份数据库。新程序无法启动时，容器内的升级监督器会恢复上一版。站点、Cookie 和统计数据始终保存在 `/data`。
+
+从 v2.0.1 或更早版本升级到 v2.1.0 时，需要最后一次导入完整 Docker 镜像；此后的版本只需上传 `.ptup`。详见 `docs/UPGRADING.md`。
 
 ## Windows
 

@@ -20,6 +20,7 @@ import (
 	"ptwatchpro/internal/config"
 	"ptwatchpro/internal/logging"
 	"ptwatchpro/internal/platform"
+	"ptwatchpro/internal/updater"
 	webui "ptwatchpro/internal/web"
 )
 
@@ -85,6 +86,18 @@ func runServer(ctx context.Context, c config.Config) error {
 			errCh <- err
 		}
 	}()
+	startupTimer := time.NewTimer(800 * time.Millisecond)
+	select {
+	case err := <-errCh:
+		startupTimer.Stop()
+		return err
+	case <-startupTimer.C:
+		if err := updater.MarkHealthy(c.DataDir); err != nil {
+			logger.Error("could not confirm upgraded runtime", "error", err)
+		}
+	case <-ctx.Done():
+		startupTimer.Stop()
+	}
 	if c.OpenBrowser {
 		go func() { time.Sleep(700 * time.Millisecond); openBrowser(c.PublicURL()) }()
 	}
@@ -106,6 +119,10 @@ func runServer(ctx context.Context, c config.Config) error {
 func cli(c config.Config, args []string) error {
 	if len(args) == 0 {
 		return errors.New("missing command")
+	}
+	if args[0] == "version" {
+		fmt.Println(app.Version)
+		return nil
 	}
 	a, _, err := newApp(c)
 	if err != nil {
@@ -141,14 +158,18 @@ func cli(c config.Config, args []string) error {
 			return fmt.Errorf("%d sites failed", failed)
 		}
 		return nil
-	case "version":
-		fmt.Println(app.Version)
-		return nil
 	}
 	return fmt.Errorf("unknown command %q", args[0])
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "launcher" {
+		dataDir := strings.TrimSpace(os.Getenv("PTWATCH_DATA"))
+		if dataDir == "" {
+			dataDir = "data"
+		}
+		os.Exit(updater.Supervise(dataDir, app.Version, os.Args[2:]))
+	}
 	c, err := config.Load()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

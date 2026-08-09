@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0
+
+- Added authenticated offline `.ptup` uploads in System Settings for in-place Docker upgrades.
+- Added a persistent upgrade supervisor that atomically switches binaries and automatically rolls back failed startups.
+- Added pre-upgrade backups and validation for product, version, SHA-256, OS, architecture, ELF machine and executable version.
+- Added release-time Linux ARM64/AMD64 upgrade packages and ARM64 package execution checks.
+
 ## 2.0.1
 
 - Fixed daily upload/download deltas by using the latest pre-midnight snapshot as the baseline and showing an unknown state until enough samples exist.

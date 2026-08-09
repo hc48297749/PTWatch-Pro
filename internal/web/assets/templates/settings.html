@@ -19,6 +19,16 @@
 
 <div class="form-card"><h3>数据备份</h3><p class="muted">生成可在 Windows 与 Docker 间互相恢复的 ZIP。</p><form method="post" action="{{path "/settings/backup"}}" data-busy="正在创建备份…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="btn secondary">立即备份</button></form><a class="btn ghost" href="{{path "/api/backup/download"}}">下载完整备份</a><small>备份目录：<code>data/backups/</code></small></div>
 
+<div class="form-card"><h3>系统升级</h3><p class="muted">当前版本 <strong>v{{.Version}}</strong> · {{.UpdateStatus.OS}}/{{.UpdateStatus.Arch}}</p>
+{{if .UpdateStatus.Managed}}
+<p class="muted">上传对应架构的 <code>.ptup</code> 升级包。系统会校验版本、SHA-256 和 ELF 架构，自动备份数据；启动失败时自动回滚。</p>
+<form method="post" action="{{path "/settings/upgrade"}}" enctype="multipart/form-data" data-busy="正在校验升级包…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>离线升级包<input type="file" name="upgrade_package" accept=".ptup,application/zip" required></label><button class="btn primary">上传并升级</button></form>
+{{if .UpdateStatus.LastRollback}}<div class="notice">最近一次升级已自动回滚：{{.UpdateStatus.LastRollback}}</div>{{end}}
+{{else}}
+<div class="notice">当前不是受管理的 Docker 运行方式。安装一次带升级器的版本后，后续即可在这里直接升级。</div>
+{{end}}
+</div>
+
 <div class="form-card"><h3>公网访问</h3><p class="muted">推荐 FRP → 阿里云 Nginx → HTTPS，不要直接将 NAS 的 18080 端口暴露公网。</p><code>iPhone → HTTPS :443 → Nginx → FRP → PTWatch :18080</code></div>
 </div>
 {{end}}

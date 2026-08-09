@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"math"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"ptwatchpro/internal/app"
 	"ptwatchpro/internal/model"
 	"ptwatchpro/internal/security"
+	"ptwatchpro/internal/updater"
 )
 
 type Config struct {
@@ -74,6 +76,9 @@ type PageData struct {
 	RatioPoints    []map[string]any
 
 	Settings model.Settings
+
+	UpdateStatus   updater.Status
+	UpgradeVersion string
 }
 
 func New(a *app.App, cfg Config) *Server {
@@ -128,6 +133,7 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /settings/bark", s.auth(http.HandlerFunc(s.handleSettingsBark)))
 	s.mux.Handle("POST /settings/password", s.auth(http.HandlerFunc(s.handleSettingsPassword)))
 	s.mux.Handle("POST /settings/backup", s.auth(http.HandlerFunc(s.handleBackup)))
+	s.mux.Handle("POST /settings/upgrade", s.auth(http.HandlerFunc(s.handleUpgrade)))
 
 	s.mux.Handle("GET /api/sites", s.auth(http.HandlerFunc(s.handleAPISites)))
 	s.mux.Handle("GET /api/trends", s.auth(http.HandlerFunc(s.handleAPITrends)))
@@ -213,9 +219,22 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		if r.Method == http.MethodPost {
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, "invalid form", 400)
+			isMultipart := strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data")
+			if isMultipart {
+				r.Body = http.MaxBytesReader(w, r.Body, updater.MaxPackageBytes+(1<<20))
+			}
+			var parseErr error
+			if isMultipart {
+				parseErr = r.ParseMultipartForm(8 << 20)
+			} else {
+				parseErr = r.ParseForm()
+			}
+			if parseErr != nil {
+				http.Error(w, "提交内容无效或文件过大", http.StatusBadRequest)
 				return
+			}
+			if r.MultipartForm != nil {
+				defer r.MultipartForm.RemoveAll()
 			}
 			if r.Form.Get("_csrf") == "" || r.Form.Get("_csrf") != ss.CSRF {
 				http.Error(w, "CSRF validation failed", http.StatusForbidden)
@@ -793,6 +812,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Settings = st
+	d.UpdateStatus = updater.CurrentStatus(s.app.Store.Dir())
 	s.render(w, "settings.html", d)
 }
 func atoiDefault(v string, def int) int {
@@ -877,6 +897,52 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirectFlash(w, r, "/settings", "备份完成："+dir, "ok")
+}
+
+func (s *Server) handleUpgrade(w http.ResponseWriter, r *http.Request) {
+	if !updater.Managed() {
+		redirectFlash(w, r, "/settings", "当前安装方式不支持原地升级，请先安装带升级器的 Docker 版本", "error")
+		return
+	}
+	file, header, err := r.FormFile("upgrade_package")
+	if err != nil {
+		redirectFlash(w, r, "/settings", "请选择 .ptup 升级包", "error")
+		return
+	}
+	defer file.Close()
+	if !strings.HasSuffix(strings.ToLower(header.Filename), ".ptup") {
+		redirectFlash(w, r, "/settings", "只能上传 PTWatch Pro 的 .ptup 升级包", "error")
+		return
+	}
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		redirectFlash(w, r, "/settings", "无法读取升级包大小", "error")
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		redirectFlash(w, r, "/settings", "无法读取升级包", "error")
+		return
+	}
+	manifest, err := updater.StagePackage(file, size, s.app.Store.Dir(), app.Version)
+	if err != nil {
+		redirectFlash(w, r, "/settings", "升级包验证失败："+err.Error(), "error")
+		return
+	}
+	backupPath, err := s.app.Store.BackupArchive()
+	if err != nil {
+		updater.CancelPending(s.app.Store.Dir())
+		redirectFlash(w, r, "/settings", "升级前备份失败，已取消升级："+err.Error(), "error")
+		return
+	}
+	d := s.baseData(r, "正在升级", "settings")
+	d.UpgradeVersion = manifest.Version
+	d.Flash = "升级前备份已保存：" + backupPath
+	d.FlashKind = "ok"
+	s.render(w, "upgrading.html", d)
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	updater.RestartSoon(1200 * time.Millisecond)
 }
 
 func (s *Server) handleAPISites(w http.ResponseWriter, r *http.Request) {
