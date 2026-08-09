@@ -4,9 +4,9 @@ ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 WORKDIR /src
 COPY go.mod ./
-RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
+RUN go mod tidy
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ptwatch ./cmd/ptwatch
 
 FROM alpine:3.22
