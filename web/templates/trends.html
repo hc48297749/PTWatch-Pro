@@ -1,0 +1,20 @@
+{{define "content"}}
+<section class="page-head"><div><div class="eyebrow">HISTORY & ANALYTICS</div><h1>趋势统计</h1><p>累计值与每日增量分开展示；滚轮缩放，悬停查看数据，异常点不会拉低趋势。</p></div><a class="btn secondary" href="{{path "/reports"}}">导出图片报告</a></section>
+<div id="trend-page" data-api="{{path "/api/trends"}}">
+  <div class="panel trend-controls">
+    <label>站点（可多选）<select id="trend-sites" multiple size="4"><option value="all" selected>全部站点</option>{{range .AllSites}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+    <div><small class="muted">快捷范围</small><div class="range-buttons"><button class="btn mini secondary" data-days="7">7 天</button><button class="btn mini secondary active" data-days="30">30 天</button><button class="btn mini secondary" data-days="90">90 天</button><button class="btn mini secondary" data-days="365">1 年</button></div></div>
+    <label>开始日期<input id="trend-from" type="date"></label><label>结束日期<input id="trend-to" type="date"></label><button id="trend-apply" class="btn primary">应用</button>
+  </div>
+  <div id="trend-status" class="panel muted">正在读取历史快照…</div>
+  <div class="chart-grid trend-grid" hidden id="trend-charts">
+    <div class="chart-card wide"><div class="chart-head"><h3>累计上传 / 下载</h3><span class="legend"><i class="up"></i>上传 <i class="down"></i>下载</span></div><canvas class="trend-canvas" data-metrics="uploaded,downloaded" data-kind="bytes"></canvas></div>
+    <div class="chart-card wide"><div class="chart-head"><h3>每日上传 / 下载增量</h3><span class="legend"><i class="up"></i>上传 <i class="down"></i>下载</span></div><canvas class="trend-canvas" data-metrics="upload_delta,download_delta" data-kind="bytes"></canvas></div>
+    <div class="chart-card"><div class="chart-head"><h3>做种数量</h3></div><canvas class="trend-canvas" data-metrics="seeding" data-kind="number"></canvas></div>
+    <div class="chart-card"><div class="chart-head"><h3>做种体积</h3></div><canvas class="trend-canvas" data-metrics="seeding_size" data-kind="bytes"></canvas></div>
+    <div class="chart-card"><div class="chart-head"><h3>积分 / 魔力</h3></div><canvas class="trend-canvas" data-metrics="bonus" data-kind="number"></canvas></div>
+    <div class="chart-card"><div class="chart-head"><h3>分享率</h3></div><canvas class="trend-canvas" data-metrics="ratio" data-kind="ratio"></canvas></div>
+  </div>
+  <div id="trend-markers" class="marker-list"></div>
+</div>
+{{end}}

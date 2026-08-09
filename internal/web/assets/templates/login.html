@@ -1,0 +1,15 @@
+{{define "content"}}
+<section class="login-shell">
+  <div class="login-card">
+    <div class="login-logo"><span class="brand-mark large">P</span></div>
+    <h1>欢迎回来</h1>
+    <p>登录你的 PTWatch Pro 私人监控中心</p>
+    {{if .InitialPasswordHint}}<div class="notice">首次启动密码已生成到 <code>data/initial-password.txt</code></div>{{end}}
+    <form method="post" action="{{path "/login"}}" class="form-grid">
+      <label>用户名<input name="username" autocomplete="username" value="admin" required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary wide">登录</button>
+    </form>
+  </div>
+</section>
+{{end}}

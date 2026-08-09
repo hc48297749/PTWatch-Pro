@@ -1,0 +1,13 @@
+{
+  "id": "mypt",
+  "name": "MyPT",
+  "description": "MyPT 预置模板，继承通用 NexusPHP 规则。",
+  "domains": [
+    "mypt.cc",
+    "cc.mypt.cc"
+  ],
+  "login_regex": [
+    "(?i)(login|takelogin|登录)"
+  ],
+  "fields": {}
+}

@@ -1,0 +1,14 @@
+{
+  "data_dir": "./data",
+  "listen": ":8000",
+  "database_driver": "sqlite",
+  "database_dsn": "./data/ptwatch.db",
+  "timezone": "Asia/Shanghai",
+  "collection_minutes": 60,
+  "history_retention_days": 365,
+  "log_level": "info",
+  "log_max_mb": 20,
+  "trust_proxy": false,
+  "base_path": "",
+  "open_browser": false
+}

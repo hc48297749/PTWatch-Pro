@@ -1,0 +1,11 @@
+ptwatch.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:18080
+}
+
+# 子路径部署：容器设置 PTWATCH_BASE_PATH=/ptwatch
+# example.com {
+#     handle /ptwatch/* {
+#         reverse_proxy 127.0.0.1:18080
+#     }
+# }

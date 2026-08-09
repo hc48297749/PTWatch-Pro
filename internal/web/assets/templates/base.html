@@ -1,0 +1,59 @@
+{{define "base"}}<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6f9fc">
+  <meta name="color-scheme" content="light dark">
+  <title>{{if .Title}}{{.Title}} · {{end}}PTWatch Pro</title>
+  <link rel="manifest" href="{{path "/static/manifest.webmanifest"}}">
+  <link rel="icon" href="{{path "/static/icon.svg"}}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{path "/static/fonts.css"}}?v={{.Version}}">
+  <link rel="stylesheet" href="{{path "/static/app.css"}}?v={{.Version}}">
+  <script>window.PTW_BASE={{json .BasePath}};window.PTW_TZ={{json .Timezone}};document.documentElement.dataset.theme=localStorage.getItem("ptw-theme")||"light";</script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{path "/"}}">
+      <span class="brand-mark">P</span><span>PTWatch</span><span class="pro">PRO</span>
+    </a>
+    {{if .Authenticated}}
+    <nav class="desktop-nav">
+      <a class="{{if eq .Nav "home"}}active{{end}}" href="{{path "/"}}">⌂ 首页</a>
+      <a class="{{if eq .Nav "sites"}}active{{end}}" href="{{path "/sites"}}">▥ 站点</a>
+      <a class="{{if eq .Nav "trends"}}active{{end}}" href="{{path "/trends"}}">⌁ 趋势</a>
+      <a class="{{if eq .Nav "reports"}}active{{end}}" href="{{path "/reports"}}">▧ 报告</a>
+      <a class="{{if eq .Nav "plugins"}}active{{end}}" href="{{path "/plugins"}}">◇ 插件</a>
+      <a class="{{if eq .Nav "settings"}}active{{end}}" href="{{path "/settings"}}">⚙ 设置</a>
+    </nav>
+    <div class="top-actions">
+      <button type="button" class="btn ghost compact theme-toggle" onclick="PTW.toggleTheme()">◐ <span>主题</span></button>
+      <form method="post" action="{{path "/logout"}}" class="inline">
+        <input type="hidden" name="_csrf" value="{{.CSRF}}">
+        <button class="icon-btn" title="退出">↪</button>
+      </form>
+    </div>
+    {{end}}
+  </header>
+
+  <main class="page">
+    {{if .Flash}}<div class="flash {{.FlashKind}}">{{.Flash}}</div>{{end}}
+    {{template "content" .}}
+  </main>
+
+  {{if .Authenticated}}
+  <nav class="mobile-nav">
+    <a class="{{if eq .Nav "home"}}active{{end}}" href="{{path "/"}}"><span>⌂</span>首页</a>
+    <a class="{{if eq .Nav "sites"}}active{{end}}" href="{{path "/sites"}}"><span>▥</span>站点</a>
+    <a class="{{if eq .Nav "trends"}}active{{end}}" href="{{path "/trends"}}"><span>⌁</span>趋势</a>
+    <a class="{{if eq .Nav "reports"}}active{{end}}" href="{{path "/reports"}}"><span>▧</span>报告</a>
+    <a class="{{if eq .Nav "settings"}}active{{end}}" href="{{path "/settings"}}"><span>⚙</span>设置</a>
+  </nav>
+  {{end}}
+
+  <div id="busy" class="busy" hidden>
+    <div class="busy-card"><div class="spinner"></div><strong id="busy-text">正在处理…</strong><small>请勿重复提交</small></div>
+  </div>
+  <script src="{{path "/static/app.js"}}?v={{.Version}}" defer></script>
+</body>
+</html>{{end}}

@@ -1,0 +1,6 @@
+{{define "content"}}
+<section class="page-head"><div><div class="eyebrow">PLUGIN SYSTEM</div><h1>站点插件</h1><p>插件是纯 JSON 解析规则，不执行第三方代码；新增站点无需改主程序。</p></div></section>
+<div class="plugin-grid">{{range .Plugins}}<div class="plugin-card"><div><strong>{{.Name}}</strong><code>{{.ID}}</code></div><p>{{.Description}}</p>{{if .Domains}}<small>{{join .Domains " · "}}</small>{{end}}</div>{{end}}</div>
+<div class="panel form-card"><h3>安装自定义插件</h3><p class="muted">粘贴插件 JSON。ID 只能包含 a-z、0-9、- 和 _。同 ID 会覆盖自定义版本。</p>
+<form method="post" action="{{path "/plugins/install"}}" data-busy="正在安装插件…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><textarea name="plugin_json" rows="14" placeholder='{"id":"newsite","name":"NewSite","fields":{...}}' required></textarea><div class="form-actions"><button class="btn primary">安装插件</button></div></form></div>
+{{end}}

@@ -1,0 +1,24 @@
+{{define "content"}}
+<section class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>系统设置</h1><p>Bark 推送、自动采集、每日统计、安全与备份。</p></div></section>
+<div class="settings-grid">
+<form method="post" action="{{path "/settings/general"}}" class="form-card"><input type="hidden" name="_csrf" value="{{.CSRF}}"><h3>自动任务</h3>
+<div class="two-col"><label>采集周期（分钟）<input type="number" min="1" max="1440" name="collection_minutes" value="{{.Settings.CollectionMinutes}}"></label><label>历史保留（天）<input type="number" min="7" max="3650" name="history_retention_days" value="{{.Settings.HistoryRetentionDays}}"></label></div>
+<div class="two-col"><label>显示时区<input name="timezone" value="{{.Settings.Timezone}}" placeholder="Asia/Shanghai"></label><label>异常下降阈值（%）<input type="number" min="1" max="100" name="anomaly_drop_percent" value="{{.Settings.AnomalyDropPercent}}"></label></div>
+<label class="toggle-label"><input type="checkbox" name="daily_enabled" value="1" {{if .Settings.DailySummaryEnabled}}checked{{end}}><span>每天发送统计摘要</span></label>
+<div class="two-col"><label>日报小时<input type="number" min="0" max="23" name="daily_hour" value="{{.Settings.DailySummaryHour}}"></label><label>分钟<input type="number" min="0" max="59" name="daily_minute" value="{{.Settings.DailySummaryMinute}}"></label></div>
+<label>重复报警冷却（小时）<input type="number" min="1" max="168" name="alert_cooldown" value="{{.Settings.AlertCooldownHours}}"></label><label class="toggle-label"><input type="checkbox" name="auto_backup_enabled" value="1" {{if .Settings.AutoBackupEnabled}}checked{{end}}><span>每日自动备份</span></label><label>自动备份小时<input type="number" min="0" max="23" name="auto_backup_hour" value="{{.Settings.AutoBackupHour}}"></label><button class="btn primary">保存任务设置</button></form>
+
+<form method="post" action="{{path "/settings/bark"}}" class="form-card"><input type="hidden" name="_csrf" value="{{.CSRF}}"><h3>Bark 推送</h3>
+<label class="toggle-label"><input type="checkbox" name="bark_enabled" value="1" {{if .Settings.BarkEnabled}}checked{{end}}><span>启用 Bark</span></label>
+<label>Bark Server<input name="bark_server" value="{{.Settings.BarkServer}}" placeholder="https://api.day.app"></label>
+<label>Bark Key<input type="password" name="bark_key" value="{{.Settings.BarkKey}}" autocomplete="off"></label>
+<div class="form-actions"><button class="btn primary">保存 Bark</button><button class="btn secondary" name="test" value="1">保存并测试</button></div></form>
+
+<form method="post" action="{{path "/settings/password"}}" class="form-card"><input type="hidden" name="_csrf" value="{{.CSRF}}"><h3>修改管理员密码</h3>
+<label>当前密码<input type="password" name="current_password" required></label><label>新密码<input type="password" name="new_password" minlength="8" required></label><button class="btn primary">修改密码</button></form>
+
+<div class="form-card"><h3>数据备份</h3><p class="muted">生成可在 Windows 与 Docker 间互相恢复的 ZIP。</p><form method="post" action="{{path "/settings/backup"}}" data-busy="正在创建备份…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="btn secondary">立即备份</button></form><a class="btn ghost" href="{{path "/api/backup/download"}}">下载完整备份</a><small>备份目录：<code>data/backups/</code></small></div>
+
+<div class="form-card"><h3>公网访问</h3><p class="muted">推荐 FRP → 阿里云 Nginx → HTTPS，不要直接将 NAS 的 18080 端口暴露公网。</p><code>iPhone → HTTPS :443 → Nginx → FRP → PTWatch :18080</code></div>
+</div>
+{{end}}

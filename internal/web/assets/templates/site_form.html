@@ -1,0 +1,31 @@
+{{define "content"}}
+<section class="page-head"><div><div class="eyebrow">{{if .Editing}}EDIT SITE{{else}}NEW SITE{{end}}</div><h1>{{if .Editing}}编辑站点{{else}}添加站点{{end}}</h1><p>保存并测试会同时验证网络、Cookie 和账号数据解析；成功后自动返回首页。</p></div></section>
+<form method="post" action="{{if .Editing}}{{path "/sites/" .Site.ID "/edit"}}{{else}}{{path "/sites/new"}}{{end}}" class="form-card" data-busy="正在保存并测试连接…">
+<input type="hidden" name="_csrf" value="{{.CSRF}}">
+<div class="form-section"><h3>基本信息</h3><div class="two-col">
+<label>站点名称<input name="name" value="{{.Site.Name}}" placeholder="例如 PTFans" required></label>
+<label>站点地址<input name="base_url" value="{{.Site.BaseURL}}" placeholder="https://pt.example.com" required></label>
+<label>站点插件<select name="plugin_id">{{range .Plugins}}<option value="{{.ID}}" {{if eq $.Site.PluginID .ID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>用户详情路径 <span class="hint">可留空自动发现</span><input name="user_path" value="{{.Site.UserPath}}" placeholder="/userdetails.php?id=123"></label>
+</div></div>
+<div class="form-section"><h3>登录凭证</h3><label>Cookie <span class="hint">{{if .Editing}}留空表示保持原 Cookie 不变{{else}}只保存在你的 NAS，使用 AES-GCM 加密{{end}}</span><textarea name="cookie" rows="4" placeholder="uid=...; pass=..." {{if not .Editing}}required{{end}}></textarea></label></div>
+<div class="form-section"><h3>监控与报警</h3><div class="two-col">
+<label>分享率报警阈值<input type="number" step="0.01" min="0" name="ratio_threshold" value="{{printf "%.2f" .Site.RatioThreshold}}" placeholder="1.00"></label>
+<label class="toggle-label"><input type="checkbox" name="enabled" value="1" {{if .Site.Enabled}}checked{{end}}><span>启用定时监控</span></label>
+</div></div>
+<div class="form-section"><h3>自动签到 <span class="hint">站点支持时再开启</span></h3><div class="two-col">
+<label class="toggle-label"><input type="checkbox" name="auto_signin" value="1" {{if .Site.AutoSignIn}}checked{{end}}><span>每天自动签到</span></label>
+<label>签到路径<input name="sign_path" value="{{.Site.SignPath}}" placeholder="/attendance.php"></label>
+<label>请求方式<select name="sign_method"><option {{if eq .Site.SignMethod "GET"}}selected{{end}}>GET</option><option {{if eq .Site.SignMethod "POST"}}selected{{end}}>POST</option></select></label>
+<label>成功匹配正则<input name="sign_success_regex" value="{{.Site.SignSuccessRegex}}" placeholder="签到成功|已签到"></label>
+</div></div>
+<div class="form-actions">
+<a class="btn ghost" href="{{path "/sites"}}">取消</a>
+{{if .Editing}}<button class="btn secondary" name="mode" value="save">仅保存</button>{{end}}
+<button class="btn primary" name="mode" value="save_test">保存并测试连接</button>
+</div>
+</form>
+{{if .Editing}}
+<form method="post" action="{{path "/sites/" .Site.ID "/delete"}}" class="danger-zone" onsubmit="return confirm('确认删除这个站点？历史数据会保留。')"><input type="hidden" name="_csrf" value="{{.CSRF}}"><strong>危险操作</strong><button class="btn danger">删除站点</button></form>
+{{end}}
+{{end}}

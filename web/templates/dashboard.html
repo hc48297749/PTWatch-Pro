@@ -1,0 +1,74 @@
+{{define "content"}}
+<section class="hero">
+  <div>
+    <div class="eyebrow">PTWATCH CONTROL CENTER</div>
+    <h1>你的 PT 数据，<span>一屏掌握</span></h1>
+    <p>刷新全部站点、测试连通性，并持续关注上传增长与分享率健康。</p>
+    <div class="hero-actions">
+      <form method="post" action="{{path "/actions/refresh-all"}}" data-busy="正在刷新全部站点…">
+        <input type="hidden" name="_csrf" value="{{.CSRF}}">
+        <button class="btn primary">↻ 一键刷新全部</button>
+      </form>
+      <a class="btn secondary" href="{{path "/sites/new"}}">＋ 添加站点</a>
+    </div>
+    <div class="hero-note"><span class="dot ok"></span> 刷新会同时验证网址、Cookie 与数据解析</div>
+  </div>
+  <div class="health-panel">
+    <div class="health-ring" style="--health:{{.HealthPercent}}">
+      <div><strong>{{.Summary.HealthySites}}</strong><span>/ {{.Summary.TotalSites}} 正常</span></div>
+    </div>
+    <div class="health-foot">
+      <div><span>需关注</span><strong>{{.Summary.AttentionSites}}</strong></div>
+      <div><span>最近同步</span><strong>{{timeAgo .Summary.LastSync}}</strong></div>
+    </div>
+  </div>
+</section>
+
+<section class="summary-grid">
+  <div class="summary-card up"><span class="summary-icon">↑</span><div><small>今日上传</small><strong>+{{bytes .Summary.TodayUpload}}</strong><em>所有站点合计</em></div></div>
+  <div class="summary-card down"><span class="summary-icon">↓</span><div><small>今日下载</small><strong>+{{bytes .Summary.TodayDownload}}</strong><em>所有站点合计</em></div></div>
+  <div class="summary-card health"><span class="summary-icon">●</span><div><small>站点健康</small><strong>{{.Summary.HealthySites}} / {{.Summary.TotalSites}}</strong><em>{{.Summary.AttentionSites}} 个需要关注</em></div></div>
+  <div class="summary-card sync"><span class="summary-icon">↻</span><div><small>最近同步</small><strong>{{timeAgo .Summary.LastSync}}</strong><em>自动采集持续运行</em></div></div>
+</section>
+
+<section class="section-head">
+  <div><h2>站点概览</h2><p>每张卡片都可以单独刷新、测试连接或者查看趋势。</p></div>
+  <a href="{{path "/sites"}}">管理全部站点 →</a>
+</section>
+
+{{if .Sites}}
+<div class="site-grid">
+{{range .Sites}}
+<article class="site-card {{if eq .Site.LastStatus "error"}}danger{{else}}healthy{{end}}">
+  <div class="site-title-row">
+    <div>
+      <h3><span class="status-dot {{if eq .Site.LastStatus "error"}}bad{{else}}ok{{end}}"></span>{{.Site.Name}}</h3>
+      <a class="site-domain" href="{{.Site.BaseURL}}" target="_blank" rel="noreferrer">{{domain .Site.BaseURL}}</a>
+    </div>
+    <span class="status-pill {{if eq .Site.LastStatus "error"}}bad{{else}}ok{{end}}">{{if eq .Site.LastStatus "error"}}需检查{{else}}运行正常{{end}}</span>
+  </div>
+  <div class="account-row"><span>账户</span><strong>{{if .Stat}}{{if .Stat.Username}}{{.Stat.Username}}{{else}}{{.Site.LastUsername}}{{end}}{{else}}{{.Site.LastUsername}}{{end}}</strong></div>
+  <div class="metric-grid">
+    <div class="metric metric-up"><small>总上传</small><strong>{{if .Stat}}{{bytes .Stat.Uploaded}}{{else}}—{{end}}</strong></div>
+    <div class="metric metric-down"><small>总下载</small><strong>{{if .Stat}}{{bytes .Stat.Downloaded}}{{else}}—{{end}}</strong></div>
+    <div class="metric metric-ratio"><small>分享率</small><strong>{{if .Stat}}{{ratio .Stat}}{{else}}—{{end}}</strong></div>
+    <div class="metric metric-bonus"><small>魔力值</small><strong>{{if .Stat}}{{number .Stat.Bonus}}{{else}}—{{end}}</strong></div>
+    <div class="metric metric-seed"><small>做种数</small><strong>{{if .Stat}}{{.Stat.Seeding}}{{else}}—{{end}}</strong></div>
+    <div class="metric metric-today"><small>今日上传</small><strong>+{{bytes .TodayUpload}}</strong></div>
+  </div>
+  {{if .Site.LastError}}<div class="error-line">{{.Site.LastError}}</div>{{end}}
+  <div class="card-footer">
+    <span>最后同步：{{timeAgo .Site.LastCheckAt}}</span>
+    <div class="card-links"><a href="{{path "/trends?site=" .Site.ID}}">趋势</a><a href="{{path "/sites/" .Site.ID "/edit"}}">设置</a></div>
+  </div>
+  <div class="card-actions">
+    <form method="post" action="{{path "/sites/" .Site.ID "/refresh"}}" data-busy="正在刷新 {{.Site.Name}}…"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button class="btn mini success">刷新数据</button></form>
+    <form method="post" action="{{path "/sites/" .Site.ID "/test"}}" data-busy="正在测试 {{.Site.Name}}…"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button class="btn mini secondary">测试连接</button></form>
+  </div>
+</article>
+{{end}}
+</div>
+{{else}}
+<div class="empty-state"><strong>还没有站点</strong><p>添加第一个 PT 站，保存时会自动测试连接并获取首条数据。</p><a class="btn primary" href="{{path "/sites/new"}}">添加站点</a></div>
+{{end}}
+{{end}}

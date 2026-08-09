@@ -1,0 +1,15 @@
+serverAddr = "47.103.111.141"
+serverPort = 7000
+
+auth.method = "token"
+auth.token = "REPLACE_WITH_THE_SAME_TOKEN"
+
+transport.tls.enable = true
+loginFailExit = false
+
+[[proxies]]
+name = "ptwatch"
+type = "tcp"
+localIP = "192.168.0.157"
+localPort = 18080
+remotePort = 18081

@@ -1,0 +1,39 @@
+{
+  "id": "generic-nexusphp",
+  "name": "通用 NexusPHP",
+  "description": "通用 NexusPHP 账户数据解析器，可通过站点表单覆盖用户详情路径和签到路径。",
+  "domains": [],
+  "login_regex": [
+    "(?i)(登录|登入|login|password).{0,80}(用户名|username|email)",
+    "(?i)<form[^>]+(?:login|takelogin)"
+  ],
+  "fields": {
+    "username": [
+      "(?is)(?:用户名|用户(?:名)?|Username)\\s*[:：]?\\s*</?[^>]*>*\\s*([A-Za-z0-9_.\\-\\u4e00-\\u9fff]{2,40})"
+    ],
+    "uploaded": [
+      "(?is)(?:上传量|上传|Uploaded)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([0-9.,]+\\s*(?:KiB|MiB|GiB|TiB|PiB|KB|MB|GB|TB|PB|B))"
+    ],
+    "downloaded": [
+      "(?is)(?:下载量|下载|Downloaded)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([0-9.,]+\\s*(?:KiB|MiB|GiB|TiB|PiB|KB|MB|GB|TB|PB|B))"
+    ],
+    "ratio": [
+      "(?is)(?:分享率|分享比率|Ratio)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([0-9.,]+|∞|Inf)"
+    ],
+    "bonus": [
+      "(?is)(?:魔力值|魔力|Bonus|积分)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([0-9.,]+)"
+    ],
+    "seeding": [
+      "(?is)(?:做种数|做种|Seeding)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([0-9]+)"
+    ],
+    "seeding_size": [
+      "(?is)(?:做种体积|做种大小|Seeding Size)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([0-9.,]+\\s*(?:KiB|MiB|GiB|TiB|PiB|KB|MB|GB|TB|PB|B))"
+    ],
+    "user_level": [
+      "(?is)(?:用户等级|等级|Class|User Class)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([^<\\n]{1,40})"
+    ],
+    "uid": [
+      "(?i)(?:userdetails\\.php\\?id=|/users?/)([0-9]+)"
+    ]
+  }
+}

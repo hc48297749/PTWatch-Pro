@@ -1,0 +1,5 @@
+data/
+dist/*
+!dist/.gitkeep
+*.log
+.DS_Store

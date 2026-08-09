@@ -1,0 +1,10 @@
+bindAddr = "0.0.0.0"
+bindPort = 7000
+
+auth.method = "token"
+auth.token = "REPLACE_WITH_RANDOM_32_PLUS_CHAR_TOKEN"
+
+transport.tls.force = true
+
+log.to = "console"
+log.level = "info"

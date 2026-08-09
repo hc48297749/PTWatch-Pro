@@ -1,0 +1,13 @@
+{
+  "id": "ptfans",
+  "name": "PTFans",
+  "description": "PTFans 预置模板；实际页面改版时可在站点设置覆盖规则。",
+  "domains": [
+    "ptfans.cc",
+    "ptfans.com"
+  ],
+  "login_regex": [
+    "(?i)(login|takelogin|登录)"
+  ],
+  "fields": {}
+}

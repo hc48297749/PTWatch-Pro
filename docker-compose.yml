@@ -1,0 +1,25 @@
+services:
+  ptwatch:
+    image: ptwatchpro:2.0.0
+    build:
+      context: .
+    container_name: ptwatch-pro
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "18080:8000"
+    environment:
+      PTWATCH_DATA: /data
+      PTWATCH_LISTEN: ":8000"
+      PTWATCH_DATABASE_DRIVER: sqlite
+      PTWATCH_DATABASE_URL: /data/ptwatch.db
+      TZ: Asia/Shanghai
+      PTWATCH_COLLECTION_MINUTES: "60"
+      PTWATCH_HISTORY_RETENTION_DAYS: "365"
+      PTWATCH_LOG_LEVEL: info
+      PTWATCH_TRUST_PROXY: "false"
+      PTWATCH_BASE_PATH: ""
+    volumes:
+      - ./data:/data
+    tmpfs:
+      - /tmp:size=32m

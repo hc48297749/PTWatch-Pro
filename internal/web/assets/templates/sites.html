@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="page-head"><div><div class="eyebrow">SITE MANAGEMENT</div><h1>站点管理</h1><p>集中维护 Cookie、解析插件、报警阈值与签到规则。</p></div><a class="btn primary" href="{{path "/sites/new"}}">＋ 添加站点</a></section>
+<div class="panel">
+{{if .Sites}}
+<div class="table-wrap"><table class="site-table"><thead><tr><th>站点</th><th>状态</th><th>插件</th><th>分享率阈值</th><th>最近检查</th><th></th></tr></thead><tbody>
+{{range .Sites}}
+<tr><td><strong>{{.Name}}</strong><small>{{domain .BaseURL}}</small></td><td><span class="status-pill {{if eq .LastStatus "error"}}bad{{else}}ok{{end}}">{{if eq .LastStatus "error"}}异常{{else}}正常{{end}}</span></td><td>{{.PluginID}}</td><td>{{if gt .RatioThreshold 0.0}}{{printf "%.2f" .RatioThreshold}}{{else}}未设置{{end}}</td><td>{{timeAgo .LastCheckAt}}</td><td class="actions"><a class="btn mini secondary" href="{{path "/sites/" .ID "/edit"}}">编辑</a>
+<form method="post" action="{{path "/sites/" .ID "/test"}}" data-busy="正在测试 {{.Name}}…"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button class="btn mini secondary">测试</button></form>
+<form method="post" action="{{path "/sites/" .ID "/refresh"}}" data-busy="正在刷新 {{.Name}}…"><input type="hidden" name="_csrf" value="{{$.CSRF}}"><button class="btn mini success">刷新</button></form>
+</td></tr>{{end}}</tbody></table></div>
+{{else}}<div class="empty-state"><strong>暂无站点</strong><a class="btn primary" href="{{path "/sites/new"}}">添加站点</a></div>{{end}}
+</div>
+{{end}}

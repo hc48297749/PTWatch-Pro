@@ -1,0 +1,13 @@
+{
+  "id": "ptzone",
+  "name": "PTZone",
+  "description": "PTZone 预置模板，继承通用 NexusPHP 规则。",
+  "domains": [
+    "ptzone.xyz",
+    "ptzone"
+  ],
+  "login_regex": [
+    "(?i)(login|takelogin|登录)"
+  ],
+  "fields": {}
+}

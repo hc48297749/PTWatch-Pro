@@ -1,0 +1,13 @@
+{
+  "id": "lajidui",
+  "name": "LaJiDui（垃圾堆）",
+  "description": "LaJiDui 预置模板，继承通用 NexusPHP 规则。",
+  "domains": [
+    "lajidui.top",
+    "pt.lajidui.top"
+  ],
+  "login_regex": [
+    "(?i)(login|takelogin|登录)"
+  ],
+  "fields": {}
+}
