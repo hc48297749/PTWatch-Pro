@@ -1,0 +1,65 @@
+name: publish-verified-arm64-offline-image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-verified-arm64.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ARM64 image from fixed Dockerfile
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          tags: ptwatch:arm64-v2.0.0
+      - name: Verify image metadata and embedded ELF
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ptwatch:arm64-v2.0.0
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "arm64"
+          docker run --rm --platform linux/arm64 --entrypoint /bin/sh "$image" -c '
+            machine="$(od -An -t u2 -j 18 -N 2 /usr/local/bin/ptwatch | tr -d " ")"
+            test "$machine" = "183"
+          '
+          test "$(docker run --rm --platform linux/arm64 "$image" version)" = "2.0.0"
+      - name: Verify container startup and health
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ptwatch:arm64-v2.0.0
+          docker run -d --name ptwatch-arm64-smoke --platform linux/arm64 -p 127.0.0.1:18080:8000 "$image"
+          trap 'docker logs ptwatch-arm64-smoke || true; docker rm -f ptwatch-arm64-smoke >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/health >/dev/null; then
+              exit 0
+            fi
+            test "$(docker inspect --format '{{.State.Running}}' ptwatch-arm64-smoke)" = "true"
+            sleep 1
+          done
+          exit 1
+      - name: Save verified direct-import TAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          archive=PTWatch-Pro-v2.0.0-Docker-arm64.tar
+          docker save -o "dist/$archive" ptwatch:arm64-v2.0.0
+          sha256sum "dist/$archive" > "dist/$archive.sha256"
+      - name: Replace the broken release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v2.0.0 dist/PTWatch-Pro-v2.0.0-Docker-arm64.tar dist/PTWatch-Pro-v2.0.0-Docker-arm64.tar.sha256 --clobber
