@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1.7
 FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS build
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
 RUN go mod tidy
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ptwatch ./cmd/ptwatch
+RUN test -n "$TARGETOS" && test -n "$TARGETARCH" \
+    && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -ldflags="-s -w" -o /out/ptwatch ./cmd/ptwatch \
+    && go version -m /out/ptwatch | grep -F "GOARCH=$TARGETARCH"
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata font-noto-cjk && addgroup -S ptwatch && adduser -S -G ptwatch -h /data ptwatch
