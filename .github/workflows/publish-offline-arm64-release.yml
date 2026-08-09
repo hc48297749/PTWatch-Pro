@@ -6,7 +6,7 @@ on:
       tag:
         description: Release tag to rebuild
         required: true
-        default: v2.0.1
+        default: v2.1.0
   push:
     branches: [main]
     paths: ['.github/workflows/publish-offline-arm64-release.yml']
@@ -19,7 +19,7 @@ jobs:
   verify-and-publish:
     runs-on: ubuntu-latest
     env:
-      RELEASE_TAG: ${{ github.event.inputs.tag || 'v2.0.1' }}
+      RELEASE_TAG: ${{ github.event.inputs.tag || 'v2.1.0' }}
     steps:
       - uses: docker/setup-qemu-action@v3
       - uses: docker/login-action@v3
@@ -71,4 +71,3 @@ jobs:
           docker save -o "dist/$archive" "$image"
           sha256sum "dist/$archive" > "dist/$archive.sha256"
           gh release upload "$RELEASE_TAG" "dist/$archive" "dist/$archive.sha256" --clobber
-

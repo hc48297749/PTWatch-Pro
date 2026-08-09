@@ -63,6 +63,9 @@ jobs:
           cp -r docs deploy dist/stage/linux-arm64/
           tar -C dist/stage/linux-arm64 -czf "dist/PTWatch-Pro-v${version}-Linux-arm64.tar.gz" .
 
+          python3 scripts/make-upgrade.py --binary dist/stage/linux-amd64/ptwatch --version "$version" --arch amd64 --output "dist/PTWatch-Pro-v${version}-Upgrade-linux-amd64.ptup"
+          python3 scripts/make-upgrade.py --binary dist/stage/linux-arm64/ptwatch --version "$version" --arch arm64 --output "dist/PTWatch-Pro-v${version}-Upgrade-linux-arm64.ptup"
+
           rm -rf dist/stage
           (cd dist && sha256sum PTWatch-Pro-v${version}-* > "PTWatch-Pro-v${version}-SHA256SUMS.txt")
       - uses: actions/upload-artifact@v4
@@ -143,6 +146,22 @@ jobs:
             test "$machine" = "183"
           '
           test "$(docker run --rm --platform linux/arm64 "$image" version)" = "$version"
+      - name: Download and verify the ARM64 upgrade package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          package="PTWatch-Pro-v${version}-Upgrade-linux-arm64.ptup"
+          gh release download "$GITHUB_REF_NAME" --pattern "$package" --dir /tmp/ptwatch-upgrade
+          unzip -p "/tmp/ptwatch-upgrade/$package" manifest.json | grep -F '"arch":"arm64"'
+          unzip -p "/tmp/ptwatch-upgrade/$package" ptwatch > /tmp/ptwatch-upgrade/ptwatch
+          chmod 700 /tmp/ptwatch-upgrade/ptwatch
+          machine="$(od -An -t u2 -j 18 -N 2 /tmp/ptwatch-upgrade/ptwatch | tr -d ' ')"
+          test "$machine" = "183"
+          test "$(/tmp/ptwatch-upgrade/ptwatch version)" = "$version"
       - name: Verify real container startup and health endpoint
         shell: bash
         run: |
