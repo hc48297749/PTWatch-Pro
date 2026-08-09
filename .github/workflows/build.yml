@@ -19,6 +19,115 @@ jobs:
         with:
           go-version: '1.23.x'
           cache: true
+      - run: go mod tidy
+      - run: go test ./...
+      - name: Cross-compile smoke test
+        run: |
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/ptwatch.exe ./cmd/ptwatch
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/ptwatch-amd64 ./cmd/ptwatch
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /tmp/ptwatch-arm64 ./cmd/ptwatch
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: true
+      - name: Build release packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/stage/windows dist/stage/linux-amd64 dist/stage/linux-arm64
+
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/stage/windows/ptwatch.exe ./cmd/ptwatch
+          cp scripts/windows/tray.ps1 scripts/windows/start-portable.cmd scripts/windows/install-service.ps1 scripts/windows/uninstall-service.ps1 dist/stage/windows/
+          cp README.md config.example.json LICENSE dist/stage/windows/
+          cp -r docs dist/stage/windows/
+          (cd dist/stage/windows && zip -9 -r "../../PTWatch-Pro-v${version}-Windows-x64-Portable.zip" .)
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/stage/linux-amd64/ptwatch ./cmd/ptwatch
+          cp README.md config.example.json LICENSE docker-compose.yml dist/stage/linux-amd64/
+          cp -r docs deploy dist/stage/linux-amd64/
+          tar -C dist/stage/linux-amd64 -czf "dist/PTWatch-Pro-v${version}-Linux-amd64.tar.gz" .
+
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/stage/linux-arm64/ptwatch ./cmd/ptwatch
+          cp README.md config.example.json LICENSE docker-compose.yml dist/stage/linux-arm64/
+          cp -r docs deploy dist/stage/linux-arm64/
+          tar -C dist/stage/linux-arm64 -czf "dist/PTWatch-Pro-v${version}-Linux-arm64.tar.gz" .
+
+          rm -rf dist/stage
+          (cd dist && sha256sum PTWatch-Pro-v${version}-* > "PTWatch-Pro-v${version}-SHA256SUMS.txt")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PTWatch-Pro-${{ github.ref_name }}
+          path: dist/PTWatch-Pro-*
+          if-no-files-found: error
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/PTWatch-Pro-*             --verify-tag             --title "PTWatch Pro $GITHUB_REF_NAME"             --generate-notes
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+      - uses: docker/login-action@v3
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+name: build-test-release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: true
       - run: go mod download
       - run: go test ./...
       - name: Cross-compile smoke test
