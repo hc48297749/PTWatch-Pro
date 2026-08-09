@@ -70,14 +70,18 @@ jobs:
           name: PTWatch-Pro-${{ github.ref_name }}
           path: dist/PTWatch-Pro-*
           if-no-files-found: error
-      - name: Create GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/PTWatch-Pro-* \
-            --verify-tag \
-            --title "PTWatch Pro $GITHUB_REF_NAME" \
-            --generate-notes
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/PTWatch-Pro-* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/PTWatch-Pro-* \
+              --verify-tag \
+              --title "PTWatch Pro $GITHUB_REF_NAME" \
+              --generate-notes
+          fi
 
   docker:
     needs: test
