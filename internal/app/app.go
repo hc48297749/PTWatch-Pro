@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 	"ptwatchpro/internal/store"
 )
 
-var Version = "2.1.0"
+var Version = "2.1.1"
 
 type App struct {
 	Store           *store.Store
@@ -145,7 +146,39 @@ func (a *App) ChangePassword(current, next string) error {
 	return nil
 }
 
-func (a *App) SaveSite(site model.Site, plainCookie string) error {
+func normalizeCredential(raw, header string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if strings.ContainsAny(v, "\r\n") {
+		return "", errors.New("登录凭证不能包含换行")
+	}
+	prefix := strings.ToLower(header) + ":"
+	if strings.HasPrefix(strings.ToLower(v), prefix) {
+		v = strings.TrimSpace(v[len(prefix):])
+	}
+	return v, nil
+}
+
+func canonicalMTeamBase(raw, fallback string) string {
+	value := strings.TrimSpace(raw)
+	parsed := value
+	if !strings.Contains(parsed, "://") {
+		parsed = "https://" + parsed
+	}
+	u, err := url.Parse(parsed)
+	if err != nil {
+		return value
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "pt.m-team.cc", "tp.m-team.cc", "xp.m-team.io":
+		if fallback != "" {
+			return fallback
+		}
+	}
+	return value
+}
+
+func (a *App) SaveSite(site model.Site, plainCookie, plainAPIKey string) error {
 	if site.ID == "" {
 		id, err := security.RandomString(9)
 		if err != nil {
@@ -155,24 +188,61 @@ func (a *App) SaveSite(site model.Site, plainCookie string) error {
 	}
 	site.Name = strings.TrimSpace(site.Name)
 	site.BaseURL = strings.TrimSpace(site.BaseURL)
+	site.PluginID = strings.TrimSpace(site.PluginID)
+	guessed := a.Plugins.GuessByURL(site.BaseURL)
+	if site.PluginID == "" || (site.PluginID == "generic-nexusphp" && guessed != "generic-nexusphp") {
+		site.PluginID = guessed
+	}
+	desc, ok := a.Plugins.Get(site.PluginID)
+	if !ok {
+		return errors.New("所选站点插件不存在")
+	}
+	if site.BaseURL == "" {
+		site.BaseURL = desc.DefaultBaseURL
+	}
+	if site.PluginID == "mteam" {
+		site.BaseURL = canonicalMTeamBase(site.BaseURL, desc.DefaultBaseURL)
+	}
 	if site.Name == "" || site.BaseURL == "" {
 		return errors.New("站点名称和地址不能为空")
 	}
-	if site.PluginID == "" {
-		site.PluginID = a.Plugins.GuessByURL(site.BaseURL)
-	}
-	if _, ok := a.Plugins.Get(site.PluginID); !ok {
-		return errors.New("所选站点插件不存在")
-	}
-	if strings.TrimSpace(plainCookie) != "" {
-		enc, err := security.EncryptString(a.Key, strings.TrimSpace(plainCookie))
+
+	switch desc.AuthMethod {
+	case model.AuthMethodAPIKey:
+		apiKey, err := normalizeCredential(plainAPIKey, "x-api-key")
 		if err != nil {
 			return err
 		}
-		site.CookieCipher = enc
-	}
-	if site.CookieCipher == "" {
-		return errors.New("Cookie 不能为空")
+		if apiKey != "" {
+			enc, err := security.EncryptString(a.Key, apiKey)
+			if err != nil {
+				return err
+			}
+			site.APIKeyCipher = enc
+		}
+		if site.APIKeyCipher == "" {
+			return errors.New("API Key 不能为空")
+		}
+		site.CookieCipher = ""
+		site.AutoSignIn = false
+		site.SignPath = ""
+		site.SignSuccessRegex = ""
+	default:
+		cookie, err := normalizeCredential(plainCookie, "cookie")
+		if err != nil {
+			return err
+		}
+		if cookie != "" {
+			enc, err := security.EncryptString(a.Key, cookie)
+			if err != nil {
+				return err
+			}
+			site.CookieCipher = enc
+		}
+		if site.CookieCipher == "" {
+			return errors.New("Cookie 不能为空")
+		}
+		site.APIKeyCipher = ""
 	}
 	if site.SignMethod == "" {
 		site.SignMethod = "GET"

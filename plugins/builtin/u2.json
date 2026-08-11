@@ -1,0 +1,41 @@
+{
+  "id": "u2",
+  "name": "U2分享園",
+  "description": "U2 专用 NexusPHP 解析器，使用 Cookie 读取用户资料、UCoin 与做种数据。",
+  "domains": [
+    "u2.dmhy.org"
+  ],
+  "auth_method": "cookie",
+  "default_base_url": "https://u2.dmhy.org",
+  "login_regex": [
+    "(?i)(?:href|action)=[\"'][^\"']*portal\\.php",
+    "(?is)>\\s*Authenticate\\s*<.{0,500}>\\s*(?:Credential|Password)\\s*<"
+  ],
+  "fields": {
+    "username": [
+      "(?is)<a[^>]*class=[\"'][^\"']*_Name[^\"']*[\"'][^>]*>\\s*(.{1,200}?)\\s*</a>",
+      "(?is)<h1[^>]*>\\s*([^<]{1,40}?)\\s+的(?:详细资料|詳細資料)\\s*</h1>"
+    ],
+    "uploaded": [
+      "(?is)(?:<strong>\\s*)?(?:上传量|上傳量)(?:\\s*</strong>)?\\s*[:：]\\s*(?:&nbsp;|</?[^>]+>|\\s){0,12}([0-9.,]+\\s*(?:KiB|MiB|GiB|TiB|PiB|KB|MB|GB|TB|PB|B))"
+    ],
+    "downloaded": [
+      "(?is)(?:<strong>\\s*)?(?:下载量|下載量)(?:\\s*</strong>)?\\s*[:：]\\s*(?:&nbsp;|</?[^>]+>|\\s){0,12}([0-9.,]+\\s*(?:KiB|MiB|GiB|TiB|PiB|KB|MB|GB|TB|PB|B))"
+    ],
+    "ratio": [
+      "(?is)(?:<strong>\\s*)?(?:分享率|分享比率|Ratio)(?:\\s*</strong>)?\\s*[:：]\\s*(?:&nbsp;|</?[^>]+>|\\s){0,12}([0-9.,]+|∞|Inf)"
+    ],
+    "bonus": [
+      "(?is)\\bUCoin\\b.{0,800}?\\(\\s*([0-9.,]+)\\s*\\)"
+    ],
+    "seeding": [
+      "(?is)<img[^>]*class=[\"'][^\"']*arrowup[^\"']*[\"'][^>]*>\\s*<a[^>]*href=[\"'][^\"']*ullist=1[^\"']*[\"'][^>]*>\\s*([0-9,]+)\\s*</a>"
+    ],
+    "user_level": [
+      "(?is)<td[^>]*class=[\"'][^\"']*rowhead[^\"']*[\"'][^>]*>\\s*(?:等级|等級)\\s*</td>\\s*<td[^>]*>.*?<img[^>]*title=[\"']([^\"']+)[\"']"
+    ],
+    "uid": [
+      "(?i)userdetails\\.php\\?id=([0-9]+)"
+    ]
+  }
+}

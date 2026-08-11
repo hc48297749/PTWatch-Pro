@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,6 +19,15 @@ var builtinFS embed.FS
 type Registry struct {
 	builtin map[string]model.PluginDescriptor
 	dataDir string
+}
+
+func normalizeDescriptor(d model.PluginDescriptor) model.PluginDescriptor {
+	if strings.TrimSpace(d.AuthMethod) == "" {
+		d.AuthMethod = model.AuthMethodCookie
+	}
+	d.AuthMethod = strings.ToLower(strings.TrimSpace(d.AuthMethod))
+	d.DefaultBaseURL = strings.TrimSpace(d.DefaultBaseURL)
+	return d
 }
 
 func New(dataDir string) (*Registry, error) {
@@ -41,6 +51,10 @@ func New(dataDir string) (*Registry, error) {
 		if d.ID == "" || d.Name == "" {
 			return nil, errors.New("invalid builtin plugin")
 		}
+		d = normalizeDescriptor(d)
+		if d.AuthMethod != model.AuthMethodCookie && d.AuthMethod != model.AuthMethodAPIKey {
+			return nil, errors.New("invalid builtin plugin auth method")
+		}
 		r.builtin[d.ID] = d
 	}
 	return r, nil
@@ -63,7 +77,10 @@ func (r *Registry) allMap() map[string]model.PluginDescriptor {
 		}
 		var d model.PluginDescriptor
 		if json.Unmarshal(b, &d) == nil && d.ID != "" && d.Name != "" {
-			out[d.ID] = d
+			d = normalizeDescriptor(d)
+			if d.AuthMethod == model.AuthMethodCookie || d.AuthMethod == model.AuthMethodAPIKey {
+				out[d.ID] = d
+			}
 		}
 	}
 	return out
@@ -85,10 +102,18 @@ func (r *Registry) Get(id string) (model.PluginDescriptor, bool) {
 }
 
 func (r *Registry) GuessByURL(raw string) string {
-	host := strings.ToLower(raw)
+	value := strings.TrimSpace(raw)
+	if !strings.Contains(value, "://") {
+		value = "https://" + value
+	}
+	host := ""
+	if parsed, err := url.Parse(value); err == nil {
+		host = strings.ToLower(parsed.Hostname())
+	}
 	for _, d := range r.List() {
 		for _, domain := range d.Domains {
-			if domain != "" && strings.Contains(host, strings.ToLower(domain)) {
+			domain = strings.ToLower(strings.TrimSpace(domain))
+			if domain != "" && (host == domain || strings.HasSuffix(host, "."+domain)) {
 				return d.ID
 			}
 		}

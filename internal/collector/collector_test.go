@@ -2,6 +2,8 @@ package collector
 
 import (
 	"context"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,5 +67,198 @@ func TestCollectEnrichesNexusPHPSeedingData(t *testing.T) {
 	}
 	if result.Stat.UID != "42" || !result.Stat.SeedingKnown || result.Stat.Seeding != 7 || !result.Stat.SeedingSizeKnown || result.Stat.SeedingSize != 751619276800 {
 		t.Fatalf("unexpected stat: %#v", result.Stat)
+	}
+}
+
+func TestCollectMTeamWithOfficialAPIKey(t *testing.T) {
+	var profileSeen, peerSeen bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method", http.StatusMethodNotAllowed)
+			return
+		}
+		if r.Header.Get("x-api-key") != "test-access-token" {
+			http.Error(w, "bad key", http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "content type", http.StatusBadRequest)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		if strings.TrimSpace(string(body)) != "{}" {
+			http.Error(w, "body", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/member/profile":
+			profileSeen = true
+			_, _ = w.Write([]byte(`{"code":"0","message":"SUCCESS","data":{"id":"1001","username":"mteam-user","role":"3","memberCount":{"uploaded":"1099511627776","downloaded":"107374182400","shareRate":"10.24","bonus":"50000.5"}}}`))
+		case "/api/tracker/myPeerStatistics":
+			peerSeen = true
+			_, _ = w.Write([]byte(`{"code":0,"message":"SUCCESS","data":{"seederCount":"20","seederSize":"2147483648","uploadCount":"2"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	key := []byte("0123456789abcdef0123456789abcdef")
+	cipher, err := security.EncryptString(key, "test-access-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(registry, key)
+	result, err := c.TestAndCollect(context.Background(), model.Site{ID: "mteam", BaseURL: server.URL, PluginID: "mteam", APIKeyCipher: cipher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !profileSeen || !peerSeen {
+		t.Fatalf("expected both API endpoints, profile=%v peer=%v", profileSeen, peerSeen)
+	}
+	stat := result.Stat
+	if stat.UID != "1001" || stat.Username != "mteam-user" || stat.UserLevel != "Elite User" {
+		t.Fatalf("unexpected identity: %#v", stat)
+	}
+	if stat.Uploaded != 1099511627776 || stat.Downloaded != 107374182400 || math.Abs(stat.Ratio-10.24) > 0.0001 || math.Abs(stat.Bonus-50000.5) > 0.0001 {
+		t.Fatalf("unexpected counters: %#v", stat)
+	}
+	if !stat.SeedingKnown || stat.Seeding != 20 || !stat.SeedingSizeKnown || stat.SeedingSize != 2147483648 {
+		t.Fatalf("unexpected peer stats: %#v", stat)
+	}
+}
+
+func TestCollectMTeamRejectsInvalidAPIKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "denied", http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	key := []byte("0123456789abcdef0123456789abcdef")
+	cipher, _ := security.EncryptString(key, "expired-token")
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New(registry, key).TestAndCollect(context.Background(), model.Site{ID: "mteam", BaseURL: server.URL, PluginID: "mteam", APIKeyCipher: cipher})
+	if err == nil || !strings.Contains(err.Error(), "API Key") || !strings.Contains(result.Message, "API Key") {
+		t.Fatalf("expected clear API key error, result=%#v err=%v", result, err)
+	}
+}
+
+func TestCollectMTeamKeepsProfileWhenPeerStatisticsUnavailable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/member/profile" {
+			_, _ = w.Write([]byte(`{"code":"0","message":"SUCCESS","data":{"id":"8","username":"new-user","role":"1","memberCount":{"uploaded":"0","downloaded":"0","shareRate":"0","bonus":"0"}}}`))
+			return
+		}
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	key := []byte("0123456789abcdef0123456789abcdef")
+	cipher, _ := security.EncryptString(key, "valid-token")
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New(registry, key).TestAndCollect(context.Background(), model.Site{ID: "mteam", BaseURL: server.URL, PluginID: "mteam", APIKeyCipher: cipher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Stat.Username != "new-user" || result.Stat.SeedingKnown || !strings.Contains(result.Message, "做种统计接口暂时不可用") {
+		t.Fatalf("unexpected partial result: %#v", result)
+	}
+}
+
+func TestMTeamAPIKeyIsNotForwardedAcrossRedirectOrigins(t *testing.T) {
+	leaked := ""
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("x-api-key")
+		_, _ = w.Write([]byte(`{"code":"0","data":{}}`))
+	}))
+	defer destination.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, destination.URL, http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+
+	var result map[string]any
+	_, _, err := New(nil, nil).mteamPost(context.Background(), origin.URL, "must-not-leak", &result)
+	if err == nil || !strings.Contains(err.Error(), "跨域跳转") {
+		t.Fatalf("expected blocked redirect, got %v", err)
+	}
+	if leaked != "" {
+		t.Fatalf("API key leaked to redirect destination: %q", leaked)
+	}
+}
+
+func TestMTeamAPIRequiresHTTPSOutsideLoopback(t *testing.T) {
+	var result map[string]any
+	_, _, err := New(nil, nil).mteamPost(context.Background(), "http://api.m-team.cc/api/member/profile", "token", &result)
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("expected HTTPS validation error, got %v", err)
+	}
+}
+
+func TestCollectU2CookieAndDedicatedFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/portal.php" {
+			_, _ = w.Write([]byte(`<html><form action="portal.php"><h1>Authenticate</h1><label>Credential</label><input name="password"></form></html>`))
+			return
+		}
+		if r.Header.Get("Cookie") != "session=valid" {
+			http.Redirect(w, r, "/portal.php", http.StatusFound)
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			_, _ = w.Write([]byte(`<html><div id="info_block"><a class="NexusMaster_Name" href="userdetails.php?id=90042"><b><bdo dir="ltr">fixture_target</bdo></b></a><img class="arrowup"><a href="userdetails.php?id=90042&amp;ullist=1#seedlist">16</a></div></html>`))
+		case "/userdetails.php":
+			_, _ = w.Write([]byte(`<html><h1>fixture_target 的詳細資料</h1><table><tr><td class="rowhead">传输</td><td><strong>分享率</strong>:&nbsp;<font>4.639</font><strong>上传量</strong>:&nbsp;13.923 TiB <strong>下载量</strong>:&nbsp;3.001 TiB</td></tr><tr><td class="rowhead">UCoin</td><td>coins (9,692,300.771)</td></tr><tr><td class="rowhead extra">等级</td><td><img title="宅神"></td></tr></table></html>`))
+		case "/getusertorrentlistajax.php":
+			if r.URL.Query().Get("userid") != "90042" {
+				http.Error(w, "uid", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`<div><b>16</b>条记录，总大小 2.50 TiB</div>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	key := []byte("0123456789abcdef0123456789abcdef")
+	cipher, _ := security.EncryptString(key, "session=valid")
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := New(registry, key)
+	result, err := collector.TestAndCollect(context.Background(), model.Site{ID: "u2", BaseURL: server.URL, PluginID: "u2", CookieCipher: cipher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat := result.Stat
+	if stat.Username != "fixture_target" || stat.UID != "90042" || stat.UserLevel != "宅神" {
+		t.Fatalf("unexpected identity: %#v", stat)
+	}
+	if stat.Uploaded != parseSize("13.923 TiB") || stat.Downloaded != parseSize("3.001 TiB") || math.Abs(stat.Ratio-4.639) > 0.0001 || math.Abs(stat.Bonus-9692300.771) > 0.0001 {
+		t.Fatalf("unexpected account stats: %#v", stat)
+	}
+	if !stat.SeedingKnown || stat.Seeding != 16 || !stat.SeedingSizeKnown || stat.SeedingSize != parseSize("2.50 TiB") {
+		t.Fatalf("unexpected seeding stats: %#v", stat)
+	}
+
+	expired, _ := security.EncryptString(key, "session=expired")
+	_, err = collector.TestAndCollect(context.Background(), model.Site{ID: "u2-expired", BaseURL: server.URL, PluginID: "u2", CookieCipher: expired})
+	if err == nil || !strings.Contains(err.Error(), "Cookie") {
+		t.Fatalf("expected expired U2 cookie error, got %v", err)
 	}
 }

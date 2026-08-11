@@ -20,6 +20,7 @@ func TestNewerVersion(t *testing.T) {
 		want      bool
 	}{
 		{"2.1.0", "2.0.1", true},
+		{"2.1.1", "2.1.0", true},
 		{"2.0.10", "2.0.9", true},
 		{"2.0.1", "2.0.1", false},
 		{"2.0.0", "2.0.1", false},

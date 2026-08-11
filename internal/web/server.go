@@ -588,7 +588,7 @@ func siteFromForm(r *http.Request, existing model.Site) model.Site {
 
 func (s *Server) handleSiteNewPost(w http.ResponseWriter, r *http.Request) {
 	site := siteFromForm(r, defaultSite())
-	if err := s.app.SaveSite(site, r.Form.Get("cookie")); err != nil {
+	if err := s.app.SaveSite(site, r.Form.Get("cookie"), r.Form.Get("api_key")); err != nil {
 		redirectFlash(w, r, "/sites/new", err.Error(), "error")
 		return
 	}
@@ -596,7 +596,7 @@ func (s *Server) handleSiteNewPost(w http.ResponseWriter, r *http.Request) {
 	sites, _ := s.app.Store.ListSites()
 	var saved model.Site
 	for i := len(sites) - 1; i >= 0; i-- {
-		if sites[i].Name == site.Name && sites[i].BaseURL == site.BaseURL {
+		if sites[i].Name == site.Name {
 			saved = sites[i]
 			break
 		}
@@ -634,7 +634,7 @@ func (s *Server) handleSiteEditPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	site := siteFromForm(r, old)
-	if err := s.app.SaveSite(site, r.Form.Get("cookie")); err != nil {
+	if err := s.app.SaveSite(site, r.Form.Get("cookie"), r.Form.Get("api_key")); err != nil {
 		redirectFlash(w, r, "/sites/"+old.ID+"/edit", err.Error(), "error")
 		return
 	}
@@ -737,6 +737,7 @@ func (s *Server) trendPayload(r *http.Request) (map[string]any, error) {
 		if len(wanted) == 0 || wanted[site.ID] {
 			ids = append(ids, site.ID)
 			site.CookieCipher = ""
+			site.APIKeyCipher = ""
 			safeSites = append(safeSites, site)
 		}
 	}
@@ -955,6 +956,7 @@ func (s *Server) handleAPISites(w http.ResponseWriter, r *http.Request) {
 	out := []row{}
 	for _, site := range sites {
 		site.CookieCipher = ""
+		site.APIKeyCipher = ""
 		var p *model.Stat
 		if st, ok := latest[site.ID]; ok {
 			cp := st

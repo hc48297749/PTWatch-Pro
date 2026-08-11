@@ -1,0 +1,20 @@
+{
+  "id": "mteam",
+  "name": "M-Team（馒头）",
+  "description": "M-Team 官方 API 适配器，使用 Access Token 请求账户与做种统计，不使用 Cookie。",
+  "domains": [
+    "api.m-team.cc",
+    "kp.m-team.cc",
+    "zp.m-team.io",
+    "xp.m-team.cc",
+    "ap.m-team.cc",
+    "next.m-team.cc",
+    "ob.m-team.cc",
+    "pt.m-team.cc",
+    "tp.m-team.cc",
+    "xp.m-team.io"
+  ],
+  "auth_method": "api_key",
+  "default_base_url": "https://api.m-team.cc",
+  "fields": {}
+}

@@ -2,6 +2,7 @@
   "id": "generic-nexusphp",
   "name": "通用 NexusPHP",
   "description": "通用 NexusPHP 账户数据解析器，可通过站点表单覆盖用户详情路径和签到路径。",
+  "auth_method": "cookie",
   "domains": [],
   "login_regex": [
     "(?i)(登录|登入|login|password).{0,80}(用户名|username|email)",

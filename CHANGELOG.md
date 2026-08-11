@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.1
+
+- Added an official M-Team API adapter using encrypted Access Tokens and the `x-api-key` header.
+- Added dedicated U2 account, UCoin, user-level and seeding parsing with portal-login detection.
+- Added credential-aware site forms, automatic U2/M-Team plugin selection and API-key redaction from JSON endpoints.
+
 ## 2.1.0
 
 - Added authenticated offline `.ptup` uploads in System Settings for in-place Docker upgrades.

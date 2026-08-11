@@ -1,4 +1,4 @@
-# PTWatch Pro v2.1.0 — 完整源代码
+# PTWatch Pro v2.1.1 — 完整源代码
 
 PTWatch Pro 是跨平台、自托管的 PT 站历史数据面板。浏览器负责查看、配置和导出图片，后台负责采集、SQLite 历史存储、清理、备份和定时任务。Docker 与 Windows 使用同一数据结构和界面。
 
@@ -11,12 +11,19 @@ PTWatch Pro 是跨平台、自托管的 PT 站历史数据面板。浏览器负�
 - 趋势页：单站、多站、全部站；7/30/90 天、1 年、自定义范围；累计与每日增量分图；悬停、滚轮缩放、异常与缺失标记。
 - PTD 风格图片：站点履历长图、趋势总结图、月度报告图；PNG/WebP、1×/2×、竖版/横版、深浅/自定义主题、指标与隐私控制；内置 Noto Sans SC Web 字体，Windows 与 Docker 输出一致。
 - 一键刷新并测试连通性、站点插件、自动签到、分享率告警、Bark、每日摘要。
+- U2 专用 Cookie 适配器，以及使用 `x-api-key` 的 M-Team 官方 API 适配器；两类凭证均使用 AES-GCM 加密保存。
 - ZIP 备份/恢复与 Windows ↔ Docker 迁移。
 - Docker 离线原地升级：设置页上传 `.ptup`，自动校验、备份、切换与启动失败回滚。
 - `/health` 和 `/healthz`、JSON 结构化日志与按大小轮转、SIGTERM 优雅停止。
 - `PTWATCH_BASE_PATH=/ptwatch` 子路径部署；前端不写死主机、端口或目录。
 
 数据库配置保留 `database_driver`/`PTWATCH_DATABASE_DRIVER` 与 DSN 接口；当前单机发行版只启用无需 CGO 的 SQLite。PostgreSQL/MySQL 可在多用户版本中接入而无需改变配置契约。
+
+## U2 与 M-Team
+
+- U2：使用 `https://u2.dmhy.org` 和登录后的完整 Cookie，插件会自动发现 UID 并读取用户详情、UCoin 与做种统计。
+- M-Team（馒头）：使用 `https://api.m-team.cc`，在“控制面板 → 实验室 → Access Token”生成 API Key；程序通过 `x-api-key` 请求官方 API，不使用 Cookie。参见 [M-Team API 官方说明](https://wiki.m-team.cc/zh-tw/api)。
+- Cookie 与 API Key 均只以 AES-GCM 密文写入 `sites.json`，不会出现在站点 JSON API 中。
 
 ## 配置优先级
 
@@ -48,7 +55,7 @@ curl http://127.0.0.1:18080/health
 多架构发布：
 
 ```bash
-docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.1.0 --push .
+docker buildx build --platform linux/amd64,linux/arm64 -t yourname/ptwatchpro:2.1.1 --push .
 ```
 
 镜像使用非 root 用户，内置健康检查、CA、时区和 Noto CJK 字体；`SIGTERM` 会等待 HTTP 与采集任务结束。所有持久数据只写 `/data`：

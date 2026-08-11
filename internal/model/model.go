@@ -8,6 +8,7 @@ type Site struct {
 	BaseURL          string    `json:"base_url"`
 	PluginID         string    `json:"plugin_id"`
 	CookieCipher     string    `json:"cookie_cipher"`
+	APIKeyCipher     string    `json:"api_key_cipher,omitempty"`
 	UserPath         string    `json:"user_path,omitempty"`
 	RatioThreshold   float64   `json:"ratio_threshold,omitempty"`
 	AutoSignIn       bool      `json:"auto_signin"`
@@ -101,6 +102,8 @@ type PluginDescriptor struct {
 	Name             string              `json:"name"`
 	Description      string              `json:"description,omitempty"`
 	Domains          []string            `json:"domains,omitempty"`
+	AuthMethod       string              `json:"auth_method,omitempty"`
+	DefaultBaseURL   string              `json:"default_base_url,omitempty"`
 	UserPath         string              `json:"user_path,omitempty"`
 	SignPath         string              `json:"sign_path,omitempty"`
 	SignMethod       string              `json:"sign_method,omitempty"`
@@ -108,6 +111,11 @@ type PluginDescriptor struct {
 	LoginRegex       []string            `json:"login_regex,omitempty"`
 	Fields           map[string][]string `json:"fields,omitempty"`
 }
+
+const (
+	AuthMethodCookie = "cookie"
+	AuthMethodAPIKey = "api_key"
+)
 
 type SiteSnapshot struct {
 	Site          Site

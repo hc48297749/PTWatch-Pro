@@ -1,12 +1,15 @@
 package collector
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -32,6 +35,8 @@ type TestResult struct {
 	UsedPath   string
 	Message    string
 }
+
+const desktopUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 PTWatchPro/2.1.1"
 
 func New(reg *plugin.Registry, key []byte) *Collector {
 	return &Collector{
@@ -97,7 +102,7 @@ func (c *Collector) request(ctx context.Context, rawURL, cookie, method string) 
 	if err != nil {
 		return nil, 0, "", err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 PTWatchPro/2.0")
+	req.Header.Set("User-Agent", desktopUserAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.5")
 	req.Header.Set("Cache-Control", "no-cache")
@@ -220,7 +225,7 @@ func parseSize(s string) int64 {
 
 func looksLikeLogin(body []byte, finalURL string, desc, generic model.PluginDescriptor) bool {
 	u := strings.ToLower(finalURL)
-	if strings.Contains(u, "login") || strings.Contains(u, "takelogin") || strings.Contains(u, "signin") {
+	if strings.Contains(u, "login") || strings.Contains(u, "takelogin") || strings.Contains(u, "signin") || strings.Contains(u, "portal.php") {
 		return true
 	}
 	raw := string(body)
@@ -284,6 +289,40 @@ func parseStats(site model.Site, body []byte, desc, generic model.PluginDescript
 		SeedingKnown: seedRaw != "", SeedingSizeKnown: seedSizeRaw != "",
 		UserLevel: level, UID: uid,
 	}
+}
+
+func mergeMissingStats(primary, fallback model.Stat) model.Stat {
+	if primary.Username == "" {
+		primary.Username = fallback.Username
+	}
+	if primary.Uploaded == 0 {
+		primary.Uploaded = fallback.Uploaded
+	}
+	if primary.Downloaded == 0 {
+		primary.Downloaded = fallback.Downloaded
+	}
+	if primary.Ratio == 0 && !primary.RatioInf {
+		primary.Ratio = fallback.Ratio
+		primary.RatioInf = fallback.RatioInf
+	}
+	if primary.Bonus == 0 {
+		primary.Bonus = fallback.Bonus
+	}
+	if !primary.SeedingKnown && fallback.SeedingKnown {
+		primary.Seeding = fallback.Seeding
+		primary.SeedingKnown = true
+	}
+	if !primary.SeedingSizeKnown && fallback.SeedingSizeKnown {
+		primary.SeedingSize = fallback.SeedingSize
+		primary.SeedingSizeKnown = true
+	}
+	if primary.UserLevel == "" {
+		primary.UserLevel = fallback.UserLevel
+	}
+	if primary.UID == "" {
+		primary.UID = fallback.UID
+	}
+	return primary
 }
 
 var seedingCountHTMLRE = regexp.MustCompile(`(?is)<b[^>]*>\s*([0-9][0-9,]*)\s*</b>\s*(?:条|个)?\s*(?:记录|records?|torrents?)`)
@@ -361,23 +400,238 @@ func (c *Collector) enrichSeeding(ctx context.Context, base, cookie string, stat
 	return stat
 }
 
+type mteamValue struct {
+	value   string
+	present bool
+}
+
+func (v *mteamValue) UnmarshalJSON(raw []byte) error {
+	v.present = true
+	raw = bytes.TrimSpace(raw)
+	if bytes.Equal(raw, []byte("null")) {
+		v.value = ""
+		return nil
+	}
+	if len(raw) > 0 && raw[0] == '"' {
+		return json.Unmarshal(raw, &v.value)
+	}
+	v.value = string(raw)
+	return nil
+}
+
+func (v mteamValue) String() string { return strings.TrimSpace(v.value) }
+
+type mteamEnvelope struct {
+	Code    mteamValue      `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
+}
+
+type mteamProfile struct {
+	ID          mteamValue `json:"id"`
+	Username    string     `json:"username"`
+	Role        mteamValue `json:"role"`
+	MemberCount struct {
+		Uploaded   mteamValue `json:"uploaded"`
+		Downloaded mteamValue `json:"downloaded"`
+		Bonus      mteamValue `json:"bonus"`
+		ShareRate  mteamValue `json:"shareRate"`
+	} `json:"memberCount"`
+}
+
+type mteamPeerStatistics struct {
+	SeederCount mteamValue `json:"seederCount"`
+	SeederSize  mteamValue `json:"seederSize"`
+}
+
+func mteamCodeOK(code mteamValue) bool {
+	v := strings.ToLower(code.String())
+	return code.present && (v == "0" || v == "200" || v == "success")
+}
+
+func shortAPIMessage(v string) string {
+	v = strings.TrimSpace(wsRE.ReplaceAllString(v, " "))
+	if len([]rune(v)) > 160 {
+		v = string([]rune(v)[:160]) + "…"
+	}
+	return v
+}
+
+func (c *Collector) mteamPost(ctx context.Context, target, apiKey string, dst any) (int, string, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return 0, "", errors.New("M-Team API Key 为空")
+	}
+	if strings.ContainsAny(apiKey, "\r\n") {
+		return 0, "", errors.New("M-Team API Key 格式无效")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return 0, "", err
+	}
+	if req.URL.Scheme != "https" {
+		host := req.URL.Hostname()
+		ip := net.ParseIP(host)
+		if !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+			return 0, "", errors.New("M-Team API 地址必须使用 HTTPS")
+		}
+	}
+	req.Header.Set("User-Agent", desktopUserAgent)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", apiKey)
+	apiClient := *c.client
+	apiClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 8 {
+			return errors.New("M-Team API 跳转次数过多")
+		}
+		if len(via) > 0 && via[0].URL.Scheme == "https" && next.URL.Scheme != "https" {
+			return errors.New("M-Team API 拒绝降级到 HTTP")
+		}
+		if len(via) > 0 && !strings.EqualFold(next.URL.Host, via[0].URL.Host) {
+			return errors.New("M-Team API 拒绝跨域跳转")
+		}
+		return nil
+	}
+	resp, err := apiClient.Do(req)
+	if err != nil {
+		return 0, "", fmt.Errorf("无法访问 M-Team API: %w", err)
+	}
+	defer resp.Body.Close()
+	finalURL := target
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+	if readErr != nil {
+		return resp.StatusCode, finalURL, fmt.Errorf("读取 M-Team API 响应失败: %w", readErr)
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return resp.StatusCode, finalURL, fmt.Errorf("M-Team API Key 无效或无权限（HTTP %d）", resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return resp.StatusCode, finalURL, fmt.Errorf("M-Team API 返回 HTTP %d", resp.StatusCode)
+	}
+	var envelope mteamEnvelope
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return resp.StatusCode, finalURL, errors.New("M-Team API 返回的不是有效 JSON，请确认填写的是 API 地址")
+	}
+	if !mteamCodeOK(envelope.Code) {
+		message := shortAPIMessage(envelope.Message)
+		message = strings.ReplaceAll(message, apiKey, "[redacted]")
+		if message == "" {
+			message = "未知错误"
+		}
+		return resp.StatusCode, finalURL, fmt.Errorf("M-Team API 拒绝请求（代码 %s）：%s", envelope.Code.String(), message)
+	}
+	if len(envelope.Data) == 0 || bytes.Equal(bytes.TrimSpace(envelope.Data), []byte("null")) {
+		return resp.StatusCode, finalURL, errors.New("M-Team API 响应缺少 data")
+	}
+	if err := json.Unmarshal(envelope.Data, dst); err != nil {
+		return resp.StatusCode, finalURL, errors.New("M-Team API 账号数据格式无法识别")
+	}
+	return resp.StatusCode, finalURL, nil
+}
+
+func mteamInt64(v mteamValue) (int64, bool) {
+	raw := strings.TrimSpace(strings.ReplaceAll(v.String(), ",", ""))
+	if !v.present || raw == "" {
+		return 0, false
+	}
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return n, n >= 0
+	}
+	n, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(n) || n < 0 {
+		return 0, false
+	}
+	if n > float64(math.MaxInt64) {
+		return math.MaxInt64, true
+	}
+	return int64(n), true
+}
+
+func mteamRoleName(role string) string {
+	roles := map[string]string{
+		"1": "User", "2": "Power User", "3": "Elite User", "4": "Crazy User",
+		"5": "Insane User", "6": "Veteran User", "7": "Extreme User", "8": "Ultimate User",
+		"9": "Nexus Master", "10": "VIP", "11": "Retiree", "12": "Uploader",
+		"13": "Moderator", "14": "Administrator", "15": "Sysop",
+	}
+	if name := roles[strings.TrimSpace(role)]; name != "" {
+		return name
+	}
+	return strings.TrimSpace(role)
+}
+
+func (c *Collector) collectMTeam(ctx context.Context, site model.Site, base, apiKey string) (TestResult, error) {
+	profileURL, err := joinURL(base, "/api/member/profile")
+	if err != nil {
+		return TestResult{}, err
+	}
+	var profile mteamProfile
+	status, finalURL, err := c.mteamPost(ctx, profileURL, apiKey, &profile)
+	if err != nil {
+		return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: "/api/member/profile", Message: err.Error()}, err
+	}
+	uploaded, uploadedKnown := mteamInt64(profile.MemberCount.Uploaded)
+	downloaded, downloadedKnown := mteamInt64(profile.MemberCount.Downloaded)
+	if strings.TrimSpace(profile.Username) == "" && profile.ID.String() == "" && !uploadedKnown && !downloadedKnown {
+		err := errors.New("M-Team API 已连接，但账号资料格式无法识别")
+		return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: "/api/member/profile", Message: err.Error()}, err
+	}
+	ratio, ratioInf := parseRatio(profile.MemberCount.ShareRate.String())
+	stat := model.Stat{
+		SiteID: site.ID, At: time.Now(), Username: strings.TrimSpace(profile.Username), UID: profile.ID.String(),
+		Uploaded: uploaded, Downloaded: downloaded, Ratio: ratio, RatioInf: ratioInf,
+		Bonus: parseNumber(profile.MemberCount.Bonus.String()), UserLevel: mteamRoleName(profile.Role.String()),
+	}
+
+	message := "连接、API Key 与账号数据解析均正常"
+	peerURL, joinErr := joinURL(base, "/api/tracker/myPeerStatistics")
+	if joinErr == nil {
+		var peer mteamPeerStatistics
+		if _, _, peerErr := c.mteamPost(ctx, peerURL, apiKey, &peer); peerErr == nil {
+			if value, known := mteamInt64(peer.SeederCount); known {
+				if value > int64(math.MaxInt) {
+					value = int64(math.MaxInt)
+				}
+				stat.Seeding = int(value)
+				stat.SeedingKnown = true
+			}
+			if value, known := mteamInt64(peer.SeederSize); known {
+				stat.SeedingSize = value
+				stat.SeedingSizeKnown = true
+			}
+		} else {
+			message += "；做种统计接口暂时不可用"
+		}
+	}
+	return TestResult{Stat: stat, HTTPStatus: status, FinalURL: finalURL, UsedPath: "/api/member/profile", Message: message}, nil
+}
+
 func hasUsefulStats(st model.Stat) bool {
-	return st.Uploaded > 0 || st.Downloaded > 0 || st.Ratio > 0 || st.RatioInf || st.Bonus > 0 || st.Seeding > 0 || st.SeedingSize > 0 || st.UserLevel != "" || st.Username != ""
+	return st.Uploaded > 0 || st.Downloaded > 0 || st.Ratio > 0 || st.RatioInf || st.Bonus > 0 || st.SeedingKnown || st.SeedingSizeKnown
 }
 
 func (c *Collector) TestAndCollect(ctx context.Context, site model.Site) (TestResult, error) {
+	desc, ok := c.reg.Get(site.PluginID)
+	if !ok {
+		return TestResult{}, fmt.Errorf("找不到插件 %q", site.PluginID)
+	}
 	base, err := normalizeBase(site.BaseURL)
 	if err != nil {
 		return TestResult{}, err
 	}
+	if desc.AuthMethod == model.AuthMethodAPIKey {
+		apiKey, err := security.DecryptString(c.key, site.APIKeyCipher)
+		if err != nil {
+			return TestResult{}, fmt.Errorf("API Key 解密失败: %w", err)
+		}
+		return c.collectMTeam(ctx, site, base, apiKey)
+	}
 	cookie, err := security.DecryptString(c.key, site.CookieCipher)
 	if err != nil {
 		return TestResult{}, fmt.Errorf("Cookie 解密失败: %w", err)
-	}
-
-	desc, ok := c.reg.Get(site.PluginID)
-	if !ok {
-		return TestResult{}, fmt.Errorf("找不到插件 %q", site.PluginID)
 	}
 	generic, _ := c.reg.Get("generic-nexusphp")
 
@@ -400,23 +654,16 @@ func (c *Collector) TestAndCollect(ctx context.Context, site model.Site) (TestRe
 		path = discoverUserPath(homeBody)
 	}
 
-	body := homeBody
+	homeStat := parseStats(site, homeBody, desc, generic)
+	stat := homeStat
 	usedPath := "/"
 	if path != "" {
 		target, err := joinURL(base, path)
 		if err == nil {
 			if b, st, fu, e := c.request(ctx, target, cookie, http.MethodGet); e == nil && st >= 200 && st < 400 && !looksLikeLogin(b, fu, desc, generic) {
-				body, status, finalURL, usedPath = b, st, fu, path
+				stat = mergeMissingStats(parseStats(site, b, desc, generic), homeStat)
+				status, finalURL, usedPath = st, fu, path
 			}
-		}
-	}
-
-	stat := parseStats(site, body, desc, generic)
-	if !hasUsefulStats(stat) && string(body) != string(homeBody) {
-		homeStat := parseStats(site, homeBody, desc, generic)
-		if hasUsefulStats(homeStat) {
-			stat = homeStat
-			usedPath = "/"
 		}
 	}
 	if uid := uidFromURLish(usedPath); uid != "" {
@@ -438,6 +685,13 @@ func (c *Collector) TestAndCollect(ctx context.Context, site model.Site) (TestRe
 }
 
 func (c *Collector) SignIn(ctx context.Context, site model.Site) (string, error) {
+	desc, ok := c.reg.Get(site.PluginID)
+	if !ok {
+		return "", errors.New("plugin not found")
+	}
+	if desc.AuthMethod == model.AuthMethodAPIKey {
+		return "", errors.New("API 站点不支持 Cookie 自动签到")
+	}
 	base, err := normalizeBase(site.BaseURL)
 	if err != nil {
 		return "", err
@@ -445,10 +699,6 @@ func (c *Collector) SignIn(ctx context.Context, site model.Site) (string, error)
 	cookie, err := security.DecryptString(c.key, site.CookieCipher)
 	if err != nil {
 		return "", err
-	}
-	desc, ok := c.reg.Get(site.PluginID)
-	if !ok {
-		return "", errors.New("plugin not found")
 	}
 	generic, _ := c.reg.Get("generic-nexusphp")
 	path := strings.TrimSpace(site.SignPath)
