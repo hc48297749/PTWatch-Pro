@@ -1,6 +1,9 @@
 {
   "id": "mteam",
   "name": "M-Team（馒头）",
+  "kind": "site",
+  "adapter": "mteam",
+  "capabilities": ["site.collect"],
   "description": "M-Team 官方 API 适配器，使用 Access Token 请求账户与做种统计，不使用 Cookie。",
   "domains": [
     "api.m-team.cc",

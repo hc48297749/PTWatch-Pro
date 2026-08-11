@@ -3,6 +3,7 @@ package collector
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,14 +37,22 @@ type TestResult struct {
 	Message    string
 }
 
-const desktopUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 PTWatchPro/2.1.1"
+const desktopUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
 func New(reg *plugin.Registry, key []byte) *Collector {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: 12 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	transport.TLSHandshakeTimeout = 12 * time.Second
+	transport.ResponseHeaderTimeout = 32 * time.Second
+	transport.IdleConnTimeout = 90 * time.Second
+	transport.MaxIdleConnsPerHost = 4
 	return &Collector{
 		reg: reg,
 		key: key,
 		client: &http.Client{
-			Timeout: 18 * time.Second,
+			// U2 偶尔首包较慢，旧版 18 秒总超时会在响应头到达前误判失败。
+			Timeout:   38 * time.Second,
+			Transport: transport,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 8 {
 					return errors.New("too many redirects")
@@ -52,6 +61,24 @@ func New(reg *plugin.Registry, key []byte) *Collector {
 			},
 		},
 	}
+}
+
+func friendlyNetworkError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return fmt.Errorf("DNS 解析失败，请检查 NAS 或容器的 DNS 设置: %w", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("连接超时，站点响应较慢或 NAS 网络不可用: %w", err)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return fmt.Errorf("网络连接超时，请检查 NAS 网络、DNS 与代理设置: %w", err)
+	}
+	return err
 }
 
 func normalizeBase(raw string) (string, error) {
@@ -111,19 +138,62 @@ func (c *Collector) request(ctx context.Context, rawURL, cookie, method string) 
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, 0, "", err
+		return nil, 0, "", friendlyNetworkError(err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
-		return nil, resp.StatusCode, resp.Request.URL.String(), err
+		return nil, resp.StatusCode, resp.Request.URL.String(), friendlyNetworkError(err)
 	}
 	return b, resp.StatusCode, resp.Request.URL.String(), nil
+}
+
+func retryableSiteResponse(status int, err error) bool {
+	if status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout {
+		return true
+	}
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && (netErr.Timeout() || netErr.Temporary())
+}
+
+func (c *Collector) requestSite(ctx context.Context, desc model.PluginDescriptor, rawURL, cookie, method string) ([]byte, int, string, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 42*time.Second)
+		defer cancel()
+	}
+	attempts := 1
+	if desc.ID == "u2" {
+		// U2 的边缘节点偶尔会短暂 502/超时；仅重试一次，且始终受外层 42 秒上下文约束。
+		attempts = 2
+	}
+	var body []byte
+	var status int
+	var finalURL string
+	var err error
+	for attempt := 0; attempt < attempts; attempt++ {
+		body, status, finalURL, err = c.request(ctx, rawURL, cookie, method)
+		if !retryableSiteResponse(status, err) || attempt == attempts-1 {
+			return body, status, finalURL, err
+		}
+		timer := time.NewTimer(350 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return body, status, finalURL, friendlyNetworkError(ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return body, status, finalURL, err
 }
 
 var tagRE = regexp.MustCompile(`(?s)<[^>]*>`)
 var wsRE = regexp.MustCompile(`\s+`)
 var userDetailsRE = regexp.MustCompile(`(?i)(?:href=["']?)([^"' >]*(?:userdetails\.php\?id=\d+|/users?/\d+)[^"' >]*)`)
+var userAnchorRE = regexp.MustCompile(`(?is)<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>(.*?)</a>`)
 var titleRE = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
 func plainText(b []byte) string {
@@ -240,6 +310,9 @@ func looksLikeLogin(body []byte, finalURL string, desc, generic model.PluginDesc
 }
 
 func discoverUserPath(body []byte) string {
+	if path, _, _ := identityFromUserLink(body); path != "" {
+		return path
+	}
 	m := userDetailsRE.FindSubmatch(body)
 	if len(m) >= 2 {
 		return html.UnescapeString(string(m[1]))
@@ -248,15 +321,99 @@ func discoverUserPath(body []byte) string {
 }
 
 func cleanUsername(s string) string {
-	s = strings.TrimSpace(s)
-	bad := map[string]bool{"span": true, "div": true, "td": true, "tr": true, "table": true, "a": true, "strong": true, "b": true, "font": true}
+	s = strings.TrimSpace(wsRE.ReplaceAllString(html.UnescapeString(s), " "))
+	bad := map[string]bool{
+		"span": true, "div": true, "td": true, "tr": true, "table": true, "a": true,
+		"strong": true, "b": true, "font": true, "用户": true, "用户名": true,
+		"username": true, "个人资料": true, "查看资料": true, "详细资料": true,
+		"詳細資料": true, "profile": true,
+	}
 	if bad[strings.ToLower(s)] {
 		return ""
 	}
-	if len([]rune(s)) > 40 {
+	if len([]rune(s)) == 0 || len([]rune(s)) > 40 {
+		return ""
+	}
+	if _, err := strconv.ParseUint(s, 10, 64); err == nil {
 		return ""
 	}
 	return s
+}
+
+func identityFromUserLink(body []byte) (path, uid, username string) {
+	bestScore := -1
+	for _, match := range userAnchorRE.FindAllSubmatch(body, -1) {
+		if len(match) < 5 {
+			continue
+		}
+		href := ""
+		for _, candidate := range match[1:4] {
+			if len(candidate) > 0 {
+				href = html.UnescapeString(string(candidate))
+				break
+			}
+		}
+		id := uidFromURLish(href)
+		if id == "" {
+			continue
+		}
+		candidate := cleanUsername(plainText(match[4]))
+		score := 1
+		anchor := strings.ToLower(string(match[0]))
+		if candidate != "" {
+			score += 2
+		}
+		for _, marker := range []string{"username", "user-name", "user_name", "user-info", "userinfo", "_name", "nexusmaster_name"} {
+			if strings.Contains(anchor, marker) {
+				score += 8
+				break
+			}
+		}
+		if score > bestScore {
+			path, uid, username, bestScore = href, id, candidate, score
+		}
+	}
+	return path, uid, username
+}
+
+func numericUID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 20 {
+		return ""
+	}
+	if _, err := strconv.ParseUint(raw, 10, 64); err == nil {
+		return raw
+	}
+	return ""
+}
+
+func uidFromCookie(raw string) string {
+	for _, part := range strings.Split(raw, ";") {
+		pair := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(pair) != 2 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(pair[0]))
+		if key != "uid" && key != "userid" && key != "user_id" && key != "c_secure_uid" {
+			continue
+		}
+		value, err := url.QueryUnescape(strings.TrimSpace(pair[1]))
+		if err != nil {
+			value = strings.TrimSpace(pair[1])
+		}
+		if id := numericUID(value); id != "" {
+			return id
+		}
+		// NexusPHP 常把 c_secure_uid 保存成 Base64；只接受解码后的纯数字，避免误识别其他 Cookie。
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			if decoded, err := encoding.DecodeString(value); err == nil {
+				if id := numericUID(string(decoded)); id != "" {
+					return id
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func parseStats(site model.Site, body []byte, desc, generic model.PluginDescriptor) model.Stat {
@@ -274,6 +431,13 @@ func parseStats(site model.Site, body []byte, desc, generic model.PluginDescript
 	level := strings.TrimSpace(firstMatch(fields["user_level"], raw, plain))
 	uid := strings.TrimSpace(firstMatch(fields["uid"], raw, plain))
 	user := cleanUsername(firstMatch(fields["username"], raw, plain))
+	_, linkedUID, linkedUser := identityFromUserLink(body)
+	if uid == "" {
+		uid = linkedUID
+	}
+	if user == "" {
+		user = linkedUser
+	}
 	if user == "" {
 		if m := titleRE.FindSubmatch(body); len(m) >= 2 {
 			t := strings.TrimSpace(html.UnescapeString(tagRE.ReplaceAllString(string(m[1]), "")))
@@ -384,7 +548,7 @@ func (c *Collector) enrichSeeding(ctx context.Context, base, cookie string, stat
 	}
 	seedCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	body, status, finalURL, err := c.request(seedCtx, target, cookie, http.MethodGet)
+	body, status, finalURL, err := c.requestSite(seedCtx, desc, target, cookie, http.MethodGet)
 	if err != nil || status < 200 || status >= 400 || looksLikeLogin(body, finalURL, desc, generic) {
 		return stat
 	}
@@ -627,48 +791,92 @@ func (c *Collector) TestAndCollect(ctx context.Context, site model.Site) (TestRe
 		if err != nil {
 			return TestResult{}, fmt.Errorf("API Key 解密失败: %w", err)
 		}
-		return c.collectMTeam(ctx, site, base, apiKey)
+		switch desc.Adapter {
+		case "mteam":
+			return c.collectMTeam(ctx, site, base, apiKey)
+		default:
+			return TestResult{}, fmt.Errorf("站点插件需要尚未安装的 API 适配器 %q", desc.Adapter)
+		}
+	}
+	if desc.Adapter != "nexusphp" {
+		return TestResult{}, fmt.Errorf("站点插件需要尚未安装的采集适配器 %q", desc.Adapter)
 	}
 	cookie, err := security.DecryptString(c.key, site.CookieCipher)
 	if err != nil {
 		return TestResult{}, fmt.Errorf("Cookie 解密失败: %w", err)
 	}
 	generic, _ := c.reg.Get("generic-nexusphp")
-
-	homeBody, status, finalURL, err := c.request(ctx, base, cookie, http.MethodGet)
-	if err != nil {
-		return TestResult{}, fmt.Errorf("无法访问站点: %w", err)
-	}
-	if status < 200 || status >= 400 {
-		return TestResult{}, fmt.Errorf("站点返回 HTTP %d", status)
-	}
-	if looksLikeLogin(homeBody, finalURL, desc, generic) {
-		return TestResult{}, errors.New("Cookie 可能已失效：站点返回了登录页面")
-	}
-
 	path := strings.TrimSpace(site.UserPath)
 	if path == "" {
 		path = strings.TrimSpace(desc.UserPath)
 	}
 	if path == "" {
-		path = discoverUserPath(homeBody)
+		if uid := uidFromCookie(cookie); uid != "" {
+			// 已能从 Cookie 安全取得 UID 时直接读取详情页，避免 U2 首页慢响应拖垮整个测试。
+			path = "/userdetails.php?id=" + url.QueryEscape(uid)
+		}
 	}
 
-	homeStat := parseStats(site, homeBody, desc, generic)
-	stat := homeStat
-	usedPath := "/"
+	var stat model.Stat
+	var status int
+	var finalURL string
+	usedPath := path
+	detailNote := ""
 	if path != "" {
 		target, err := joinURL(base, path)
-		if err == nil {
-			if b, st, fu, e := c.request(ctx, target, cookie, http.MethodGet); e == nil && st >= 200 && st < 400 && !looksLikeLogin(b, fu, desc, generic) {
-				stat = mergeMissingStats(parseStats(site, b, desc, generic), homeStat)
-				status, finalURL, usedPath = st, fu, path
+		if err != nil {
+			return TestResult{}, fmt.Errorf("用户详情路径无效: %w", err)
+		}
+		body, st, fu, requestErr := c.requestSite(ctx, desc, target, cookie, http.MethodGet)
+		status, finalURL = st, fu
+		if requestErr != nil {
+			return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: path}, fmt.Errorf("无法访问用户详情页: %w", requestErr)
+		}
+		if status < 200 || status >= 400 {
+			return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: path}, fmt.Errorf("用户详情页返回 HTTP %d", status)
+		}
+		if looksLikeLogin(body, finalURL, desc, generic) {
+			return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: path}, errors.New("Cookie 可能已失效：站点返回了登录页面")
+		}
+		stat = parseStats(site, body, desc, generic)
+	} else {
+		homeBody, st, fu, requestErr := c.requestSite(ctx, desc, base, cookie, http.MethodGet)
+		status, finalURL, usedPath = st, fu, "/"
+		if requestErr != nil {
+			return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: usedPath}, fmt.Errorf("无法访问站点: %w", requestErr)
+		}
+		if status < 200 || status >= 400 {
+			return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: usedPath}, fmt.Errorf("站点返回 HTTP %d", status)
+		}
+		if looksLikeLogin(homeBody, finalURL, desc, generic) {
+			return TestResult{HTTPStatus: status, FinalURL: finalURL, UsedPath: usedPath}, errors.New("Cookie 可能已失效：站点返回了登录页面")
+		}
+		homeStat := parseStats(site, homeBody, desc, generic)
+		stat = homeStat
+		path = discoverUserPath(homeBody)
+		if path != "" {
+			target, joinErr := joinURL(base, path)
+			if joinErr == nil {
+				body, detailStatus, detailURL, detailErr := c.requestSite(ctx, desc, target, cookie, http.MethodGet)
+				switch {
+				case detailErr != nil:
+					detailNote = "；用户详情页暂时不可用，已使用首页数据"
+				case detailStatus < 200 || detailStatus >= 400:
+					detailNote = fmt.Sprintf("；用户详情页返回 HTTP %d，已使用首页数据", detailStatus)
+				case looksLikeLogin(body, detailURL, desc, generic):
+					return TestResult{HTTPStatus: detailStatus, FinalURL: detailURL, UsedPath: path}, errors.New("Cookie 可能已失效：用户详情页返回了登录页面")
+				default:
+					stat = mergeMissingStats(parseStats(site, body, desc, generic), homeStat)
+					status, finalURL, usedPath = detailStatus, detailURL, path
+				}
 			}
 		}
 	}
 	if uid := uidFromURLish(usedPath); uid != "" {
 		stat.UID = uid
 	} else if uid := uidFromURLish(finalURL); uid != "" {
+		stat.UID = uid
+	} else if uid := uidFromCookie(cookie); uid != "" {
 		stat.UID = uid
 	}
 	stat = c.enrichSeeding(ctx, base, cookie, stat, desc, generic)
@@ -680,7 +888,7 @@ func (c *Collector) TestAndCollect(ctx context.Context, site model.Site) (TestRe
 	}
 	return TestResult{
 		Stat: stat, HTTPStatus: status, FinalURL: finalURL, UsedPath: usedPath,
-		Message: "连接、Cookie 与数据解析均正常",
+		Message: "连接、Cookie 与数据解析均正常" + detailNote,
 	}, nil
 }
 
@@ -722,7 +930,7 @@ func (c *Collector) SignIn(ctx context.Context, site model.Site) (string, error)
 	if err != nil {
 		return "", err
 	}
-	body, status, finalURL, err := c.request(ctx, target, cookie, method)
+	body, status, finalURL, err := c.requestSite(ctx, desc, target, cookie, method)
 	if err != nil {
 		return "", err
 	}

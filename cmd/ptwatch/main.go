@@ -81,9 +81,19 @@ func runServer(ctx context.Context, c config.Config) error {
 	srv := &http.Server{Addr: c.Listen, Handler: webui.New(a, webui.Config{TrustProxy: c.TrustProxy, BasePath: c.BasePath, Timezone: c.Timezone}).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server listening", "version", app.Version, "listen", c.Listen, "base_path", c.BasePath)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
+		err := logging.Protect("http-server", func() error {
+			logger.Info("server listening", "version", app.Version, "listen", c.Listen, "base_path", c.BasePath)
+			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			select {
+			case errCh <- err:
+			default:
+				logger.Error("HTTP 服务异常退出但错误通道已占用", "error", err)
+			}
 		}
 	}()
 	startupTimer := time.NewTimer(800 * time.Millisecond)
@@ -99,7 +109,7 @@ func runServer(ctx context.Context, c config.Config) error {
 		startupTimer.Stop()
 	}
 	if c.OpenBrowser {
-		go func() { time.Sleep(700 * time.Millisecond); openBrowser(c.PublicURL()) }()
+		go logging.Guard("open-browser", func() { time.Sleep(700 * time.Millisecond); openBrowser(c.PublicURL()) })
 	}
 	select {
 	case err := <-errCh:
@@ -162,7 +172,7 @@ func cli(c config.Config, args []string) error {
 	return fmt.Errorf("unknown command %q", args[0])
 }
 
-func main() {
+func runMain() {
 	if len(os.Args) > 1 && os.Args[1] == "launcher" {
 		dataDir := strings.TrimSpace(os.Getenv("PTWATCH_DATA"))
 		if dataDir == "" {
@@ -195,5 +205,22 @@ func main() {
 	if err := run(ctx); err != nil {
 		slog.Error("PTWatch Pro stopped with error", "error", err)
 		os.Exit(1)
+	}
+}
+
+func main() {
+	exitCode := 0
+	func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				// 最外层兜底用于启动、迁移等尚未进入 HTTP 中间件的运行时异常。
+				logging.Panic("main", recovered)
+				exitCode = 1
+			}
+		}()
+		runMain()
+	}()
+	if exitCode != 0 {
+		os.Exit(exitCode)
 	}
 }

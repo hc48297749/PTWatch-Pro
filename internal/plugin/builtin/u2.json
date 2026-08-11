@@ -1,6 +1,9 @@
 {
   "id": "u2",
   "name": "U2分享園",
+  "kind": "site",
+  "adapter": "nexusphp",
+  "capabilities": ["site.collect", "site.signin"],
   "description": "U2 专用 NexusPHP 解析器，使用 Cookie 读取用户资料、UCoin 与做种数据。",
   "domains": [
     "u2.dmhy.org"

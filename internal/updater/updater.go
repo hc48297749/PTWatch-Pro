@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ptwatchpro/internal/logging"
 )
 
 const (
@@ -348,10 +350,10 @@ func MarkHealthy(dataDir string) error {
 }
 
 func RestartSoon(delay time.Duration) {
-	go func() {
+	go logging.Guard("upgrade-restart", func() {
 		time.Sleep(delay)
 		os.Exit(RestartExitCode)
-	}()
+	})
 }
 
 func executableFor(dataDir, baseExecutable, baseVersion string) string {
@@ -418,7 +420,10 @@ func Supervise(dataDir, baseVersion string, childArgs []string) int {
 			return 1
 		}
 		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
+		go func() {
+			// 子进程等待发生 panic 时也必须唤醒监督循环，避免升级流程永久卡住。
+			done <- logging.Protect("upgrade-child-wait", cmd.Wait)
+		}()
 		var childErr error
 		select {
 		case sig := <-signals:

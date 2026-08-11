@@ -1,6 +1,9 @@
 {
   "id": "ptfans",
   "name": "PTFans",
+  "kind": "site",
+  "adapter": "nexusphp",
+  "capabilities": ["site.collect", "site.signin"],
   "description": "PTFans 预置模板；实际页面改版时可在站点设置覆盖规则。",
   "domains": [
     "ptfans.cc",

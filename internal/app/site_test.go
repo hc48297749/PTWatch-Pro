@@ -73,7 +73,7 @@ func TestSaveSiteKeepsEncryptedU2CookieWhenEditLeavesCredentialBlank(t *testing.
 		t.Fatal(err)
 	}
 	sites, _ := a.Store.ListSites()
-	if len(sites) != 1 || sites[0].PluginID != "u2" {
+	if len(sites) != 1 || sites[0].PluginID != "u2" || sites[0].PresetID != "u2" {
 		t.Fatalf("U2 plugin was not guessed: %#v", sites)
 	}
 	stored := sites[0]

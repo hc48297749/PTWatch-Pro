@@ -1,6 +1,6 @@
 services:
   ptwatch:
-    image: ghcr.io/hc48297749/ptwatch-pro:2.1.1
+    image: ghcr.io/hc48297749/ptwatch-pro:2.2.0
     build:
       context: .
     container_name: ptwatch-pro

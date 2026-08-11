@@ -1,9 +1,22 @@
 {
-  "name":"PTWatch Pro",
-  "short_name":"PTWatch",
-  "start_url":"../",
-  "display":"standalone",
-  "background_color":"#08111f",
-  "theme_color":"#12bfa6",
-  "icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+  "id": "../",
+  "name": "PTWatch Pro",
+  "short_name": "PTWatch",
+  "description": "私人 PT 站点数据监控中心",
+  "start_url": "../?source=pwa",
+  "scope": "../",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#f4f8fc",
+  "theme_color": "#f4f8fc",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ],
+  "shortcuts": [
+    {"name": "刷新站点", "short_name": "刷新", "url": "../?source=pwa-shortcut"},
+    {"name": "系统设置", "short_name": "设置", "url": "../settings"}
+  ]
 }

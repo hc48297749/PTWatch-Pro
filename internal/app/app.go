@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"ptwatchpro/internal/collector"
+	"ptwatchpro/internal/logging"
 	"ptwatchpro/internal/model"
 	"ptwatchpro/internal/notify"
 	"ptwatchpro/internal/plugin"
@@ -19,7 +20,7 @@ import (
 	"ptwatchpro/internal/store"
 )
 
-var Version = "2.1.1"
+var Version = "2.2.0"
 
 type App struct {
 	Store           *store.Store
@@ -197,6 +198,17 @@ func (a *App) SaveSite(site model.Site, plainCookie, plainAPIKey string) error {
 	if !ok {
 		return errors.New("所选站点插件不存在")
 	}
+	if desc.Kind != model.PluginKindSite {
+		return errors.New("所选插件不是站点采集插件")
+	}
+	if preset, ok := a.Plugins.GetSitePreset(site.PresetID); !ok || preset.PluginID != site.PluginID {
+		for _, candidate := range a.Plugins.SitePresets() {
+			if candidate.PluginID == site.PluginID {
+				site.PresetID = candidate.ID
+				break
+			}
+		}
+	}
 	if site.BaseURL == "" {
 		site.BaseURL = desc.DefaultBaseURL
 	}
@@ -250,7 +262,12 @@ func (a *App) SaveSite(site model.Site, plainCookie, plainAPIKey string) error {
 	if !site.Enabled && site.CreatedAt.IsZero() {
 		site.Enabled = true
 	}
-	return a.Store.UpsertSite(site)
+	if err := a.Store.UpsertSite(site); err != nil {
+		logging.Default().Error("保存站点失败", "site_id", site.ID, "site_name", site.Name, "plugin_id", site.PluginID, "error", err)
+		return err
+	}
+	logging.Default().Info("站点配置已保存", "site_id", site.ID, "site_name", site.Name, "plugin_id", site.PluginID)
+	return nil
 }
 
 func (a *App) SiteCookie(id string) (string, error) {
@@ -271,10 +288,15 @@ func (a *App) TestSite(ctx context.Context, id string, saveStat bool) (collector
 	if err != nil {
 		site.LastStatus = "error"
 		site.LastError = err.Error()
-		_ = a.Store.UpsertSite(site)
-		if saveStat {
-			_ = a.Store.AppendSnapshot(model.Snapshot{SiteID: site.ID, CollectedAt: time.Now().UTC(), Status: "error", Valid: false, Error: err.Error(), Source: "collector"})
+		if storeErr := a.Store.UpsertSite(site); storeErr != nil {
+			logging.Default().Error("记录站点失败状态失败", "site_id", site.ID, "error", storeErr)
 		}
+		if saveStat {
+			if snapshotErr := a.Store.AppendSnapshot(model.Snapshot{SiteID: site.ID, CollectedAt: time.Now().UTC(), Status: "error", Valid: false, Error: err.Error(), Source: "collector"}); snapshotErr != nil {
+				logging.Default().Error("写入失败快照失败", "site_id", site.ID, "error", snapshotErr)
+			}
+		}
+		logging.Default().Warn("站点采集失败", "site_id", site.ID, "site_name", site.Name, "plugin_id", site.PluginID, "error", err)
 		return res, err
 	}
 	site.LastStatus = "ok"
@@ -300,6 +322,7 @@ func (a *App) TestSite(ctx context.Context, id string, saveStat bool) (collector
 			a.checkRatioAlert(ctx, site, res.Stat)
 		}
 	}
+	logging.Default().Info("站点采集成功", "site_id", site.ID, "site_name", site.Name, "plugin_id", site.PluginID, "username_known", res.Stat.Username != "", "uid_known", res.Stat.UID != "")
 	return res, nil
 }
 
@@ -346,13 +369,25 @@ func (a *App) RefreshAll(ctx context.Context) []RefreshResult {
 		wg.Add(1)
 		go func(s model.Site) {
 			defer wg.Done()
+			result := RefreshResult{SiteID: s.ID, Name: s.Name}
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					// 单个站点解析 panic 只标记该站失败，不能拖垮其他并发采集。
+					logging.Panic("refresh-site", recovered, "site_id", s.ID, "site_name", s.Name)
+					result.Success = false
+					result.Message = "采集器发生运行时异常，请下载日志查看"
+				}
+				out <- result
+			}()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			_, err := a.RefreshSite(ctx, s.ID)
 			if err != nil {
-				out <- RefreshResult{SiteID: s.ID, Name: s.Name, Success: false, Message: err.Error()}
+				result.Success = false
+				result.Message = err.Error()
 			} else {
-				out <- RefreshResult{SiteID: s.ID, Name: s.Name, Success: true, Message: "连接与数据刷新成功"}
+				result.Success = true
+				result.Message = "连接与数据刷新成功"
 			}
 		}(site)
 	}
@@ -473,55 +508,67 @@ func (a *App) schedulerLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			settings, err := a.Store.LoadSettings()
-			if err != nil {
-				continue
-			}
-			a.mu.Lock()
-			needCollect := a.lastAutoCollect.IsZero() || now.Sub(a.lastAutoCollect) >= time.Duration(settings.CollectionMinutes)*time.Minute
-			if needCollect {
-				a.lastAutoCollect = now
-			}
-			a.mu.Unlock()
-			if needCollect {
-				a.jobs.Add(1)
-				go func() { defer a.jobs.Done(); a.RefreshAll(ctx) }()
-			}
-			if now.Hour() == 0 && now.Minute() >= 10 {
-				marker := markerPath(a.Store.Dir(), "signin", now)
-				if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-					a.SignInAll(ctx)
-					_ = os.WriteFile(marker, []byte(now.String()), 0600)
+			func() {
+				defer logging.Recover("scheduler-tick", "scheduled_at", now)
+				settings, err := a.Store.LoadSettings()
+				if err != nil {
+					logging.Default().Error("定时任务读取设置失败", "error", err)
+					return
 				}
-			}
-			if settings.DailySummaryEnabled && now.Hour() == settings.DailySummaryHour && now.Minute() >= settings.DailySummaryMinute {
-				marker := markerPath(a.Store.Dir(), "daily", now)
-				if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-					_ = a.DailySummary(ctx, now)
-					_ = os.WriteFile(marker, []byte(now.String()), 0600)
+				a.mu.Lock()
+				needCollect := a.lastAutoCollect.IsZero() || now.Sub(a.lastAutoCollect) >= time.Duration(settings.CollectionMinutes)*time.Minute
+				if needCollect {
+					a.lastAutoCollect = now
 				}
-			}
-			if now.Hour() == 3 && now.Minute() >= 20 {
-				marker := markerPath(a.Store.Dir(), "cleanup", now)
-				if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-					_, _ = a.Store.CleanupSnapshots(settings.HistoryRetentionDays)
-					_ = os.WriteFile(marker, []byte(now.String()), 0600)
+				a.mu.Unlock()
+				if needCollect {
+					a.jobs.Add(1)
+					go func() {
+						defer a.jobs.Done()
+						defer logging.Recover("auto-collect")
+						a.RefreshAll(ctx)
+					}()
 				}
-			}
-			if settings.AutoBackupEnabled && now.Hour() == settings.AutoBackupHour {
-				marker := markerPath(a.Store.Dir(), "backup", now)
-				if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
-					_, _ = a.Store.BackupArchive()
-					_ = os.WriteFile(marker, []byte(now.String()), 0600)
+				if now.Hour() == 0 && now.Minute() >= 10 {
+					marker := markerPath(a.Store.Dir(), "signin", now)
+					if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+						a.SignInAll(ctx)
+						_ = os.WriteFile(marker, []byte(now.String()), 0600)
+					}
 				}
-			}
+				if settings.DailySummaryEnabled && now.Hour() == settings.DailySummaryHour && now.Minute() >= settings.DailySummaryMinute {
+					marker := markerPath(a.Store.Dir(), "daily", now)
+					if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+						_ = a.DailySummary(ctx, now)
+						_ = os.WriteFile(marker, []byte(now.String()), 0600)
+					}
+				}
+				if now.Hour() == 3 && now.Minute() >= 20 {
+					marker := markerPath(a.Store.Dir(), "cleanup", now)
+					if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+						_, _ = a.Store.CleanupSnapshots(settings.HistoryRetentionDays)
+						_ = os.WriteFile(marker, []byte(now.String()), 0600)
+					}
+				}
+				if settings.AutoBackupEnabled && now.Hour() == settings.AutoBackupHour {
+					marker := markerPath(a.Store.Dir(), "backup", now)
+					if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+						_, _ = a.Store.BackupArchive()
+						_ = os.WriteFile(marker, []byte(now.String()), 0600)
+					}
+				}
+			}()
 		}
 	}
 }
 
 func (a *App) StartScheduler(ctx context.Context) {
 	a.jobs.Add(1)
-	go func() { defer a.jobs.Done(); a.schedulerLoop(ctx) }()
+	go func() {
+		defer a.jobs.Done()
+		defer logging.Recover("scheduler-loop")
+		a.schedulerLoop(ctx)
+	}()
 }
 
 func (a *App) Wait() { a.jobs.Wait() }

@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"math"
 	"net/http"
@@ -260,5 +261,92 @@ func TestCollectU2CookieAndDedicatedFields(t *testing.T) {
 	_, err = collector.TestAndCollect(context.Background(), model.Site{ID: "u2-expired", BaseURL: server.URL, PluginID: "u2", CookieCipher: expired})
 	if err == nil || !strings.Contains(err.Error(), "Cookie") {
 		t.Fatalf("expected expired U2 cookie error, got %v", err)
+	}
+}
+
+func TestCollectU2UsesCookieUIDWithoutSlowHomePage(t *testing.T) {
+	homeRequests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			homeRequests++
+			http.Error(w, "home must not be required", http.StatusGatewayTimeout)
+		case "/userdetails.php":
+			if r.URL.Query().Get("id") != "90042" {
+				http.Error(w, "uid", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`<html><h1>direct_user 的詳細資料</h1>上传量: 2 TiB 下载量: 1 TiB 分享率: 2.0</html>`))
+		case "/getusertorrentlistajax.php":
+			_, _ = w.Write([]byte(`暂无记录`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	key := []byte("0123456789abcdef0123456789abcdef")
+	uid := base64.StdEncoding.EncodeToString([]byte("90042"))
+	cipher, _ := security.EncryptString(key, "c_secure_uid="+uid+"; session=valid")
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := New(registry, key).TestAndCollect(context.Background(), model.Site{ID: "u2-direct", BaseURL: server.URL, PluginID: "u2", CookieCipher: cipher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if homeRequests != 0 {
+		t.Fatalf("U2 home page was requested %d times", homeRequests)
+	}
+	if result.Stat.Username != "direct_user" || result.Stat.UID != "90042" || result.UsedPath != "/userdetails.php?id=90042" {
+		t.Fatalf("unexpected direct identity: %#v result=%#v", result.Stat, result)
+	}
+}
+
+func TestGenericIdentityParsesNestedUserLink(t *testing.T) {
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, _ := registry.Get("generic-nexusphp")
+	body := []byte(`<div><a class="user" href="/userdetails.php?id=731"><span><b>nested_user</b></span></a> Uploaded: 10 GiB Downloaded: 2 GiB</div>`)
+	stat := parseStats(model.Site{ID: "generic"}, body, desc, desc)
+	if stat.Username != "nested_user" || stat.UID != "731" {
+		t.Fatalf("identity not parsed: %#v", stat)
+	}
+}
+
+func TestGenericIdentityKeepsSingleCharacterUsername(t *testing.T) {
+	desc := model.PluginDescriptor{Fields: map[string][]string{
+		"uploaded": {`Uploaded:\s*([0-9.]+\s*GiB)`},
+	}}
+	body := []byte(`<a class="username" href="/userdetails.php?id=9"><span>岚</span></a> Uploaded: 1 GiB`)
+	stat := parseStats(model.Site{ID: "single-name"}, body, desc, desc)
+	if stat.Username != "岚" || stat.UID != "9" {
+		t.Fatalf("single-character identity not parsed: %#v", stat)
+	}
+}
+
+func TestU2RetriesTransientGatewayError(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			http.Error(w, "temporary", http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`<a href="/userdetails.php?id=8">retry_user</a> Uploaded: 8 GiB Downloaded: 1 GiB`))
+	}))
+	defer server.Close()
+	registry, err := plugin.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, _ := registry.Get("u2")
+	collector := New(registry, nil)
+	body, status, _, err := collector.requestSite(context.Background(), desc, server.URL, "", http.MethodGet)
+	if err != nil || status != http.StatusOK || requests != 2 || !strings.Contains(string(body), "retry_user") {
+		t.Fatalf("requests=%d status=%d body=%q err=%v", requests, status, body, err)
 	}
 }

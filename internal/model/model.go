@@ -6,6 +6,7 @@ type Site struct {
 	ID               string    `json:"id"`
 	Name             string    `json:"name"`
 	BaseURL          string    `json:"base_url"`
+	PresetID         string    `json:"preset_id,omitempty"`
 	PluginID         string    `json:"plugin_id"`
 	CookieCipher     string    `json:"cookie_cipher"`
 	APIKeyCipher     string    `json:"api_key_cipher,omitempty"`
@@ -100,6 +101,9 @@ type Settings struct {
 type PluginDescriptor struct {
 	ID               string              `json:"id"`
 	Name             string              `json:"name"`
+	Kind             string              `json:"kind,omitempty"`
+	Adapter          string              `json:"adapter,omitempty"`
+	Capabilities     []string            `json:"capabilities,omitempty"`
 	Description      string              `json:"description,omitempty"`
 	Domains          []string            `json:"domains,omitempty"`
 	AuthMethod       string              `json:"auth_method,omitempty"`
@@ -113,9 +117,23 @@ type PluginDescriptor struct {
 }
 
 const (
-	AuthMethodCookie = "cookie"
-	AuthMethodAPIKey = "api_key"
+	AuthMethodCookie  = "cookie"
+	AuthMethodAPIKey  = "api_key"
+	PluginKindSite    = "site"
+	PluginKindGeneral = "general"
 )
+
+// SitePreset 只负责“用户看到哪个站点”，PluginID 才负责实际采集逻辑。
+// 两者分离后，新增通知、导出等通用插件时不会被站点表单误当成解析器。
+type SitePreset struct {
+	ID             string
+	Name           string
+	PluginID       string
+	AuthMethod     string
+	DefaultBaseURL string
+	Domains        []string
+	Keywords       []string
+}
 
 type SiteSnapshot struct {
 	Site          Site

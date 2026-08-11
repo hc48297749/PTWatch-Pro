@@ -1,6 +1,9 @@
 {
   "id": "ptzone",
   "name": "PTZone",
+  "kind": "site",
+  "adapter": "nexusphp",
+  "capabilities": ["site.collect", "site.signin"],
   "description": "PTZone 预置模板，继承通用 NexusPHP 规则。",
   "domains": [
     "ptzone.xyz",

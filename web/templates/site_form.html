@@ -2,15 +2,20 @@
 <section class="page-head"><div><div class="eyebrow">{{if .Editing}}EDIT SITE{{else}}NEW SITE{{end}}</div><h1>{{if .Editing}}编辑站点{{else}}添加站点{{end}}</h1><p>保存并测试会验证网络、登录凭证和账号数据解析；U2 使用 Cookie，M-Team 使用官方 API Key。</p></div></section>
 <form method="post" action="{{if .Editing}}{{path "/sites/" .Site.ID "/edit"}}{{else}}{{path "/sites/new"}}{{end}}" class="form-card" data-busy="正在保存并测试连接…" data-site-form data-editing="{{if .Editing}}true{{else}}false{{end}}" data-has-cookie="{{if .Site.CookieCipher}}true{{else}}false{{end}}" data-has-api-key="{{if .Site.APIKeyCipher}}true{{else}}false{{end}}">
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
+<input type="hidden" name="plugin_id" value="{{.Site.PluginID}}">
+<div class="form-section"><h3>选择站点</h3><p class="muted">选择站点后会自动绑定对应插件；找不到时选择“通用 / 其他站点”。</p>
+<label class="preset-search">搜索站点<input type="search" data-site-preset-search placeholder="输入 U2、馒头、域名或插件名称" autocomplete="off"></label>
+<label>站点预设<select name="site_preset" data-site-preset size="7" required>{{range .SitePresets}}<option value="{{.ID}}" data-plugin-id="{{.PluginID}}" data-auth-method="{{.AuthMethod}}" data-default-url="{{.DefaultBaseURL}}" data-domains="{{join .Domains ","}}" data-keywords="{{join .Keywords " "}}" {{if eq $.SelectedPreset .ID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<div class="preset-binding">已自动绑定：<strong data-plugin-label>{{.Site.PluginID}}</strong><span data-auth-label></span></div>
+</div>
 <div class="form-section"><h3>基本信息</h3><div class="two-col">
 <label>站点名称<input name="name" value="{{.Site.Name}}" placeholder="例如 U2 或 M-Team" required></label>
 <label>站点地址<input name="base_url" value="{{.Site.BaseURL}}" placeholder="https://pt.example.com" required></label>
-<label>站点插件<select name="plugin_id">{{range .Plugins}}<option value="{{.ID}}" data-auth-method="{{.AuthMethod}}" data-default-url="{{.DefaultBaseURL}}" data-domains="{{join .Domains ","}}" {{if eq $.Site.PluginID .ID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
 <label data-cookie-only>用户详情路径 <span class="hint">可留空自动发现</span><input name="user_path" value="{{.Site.UserPath}}" placeholder="/userdetails.php?id=123"></label>
 </div></div>
 <div class="form-section"><h3>登录凭证</h3>
 <div data-auth-panel="cookie"><label>Cookie <span class="hint">{{if .Editing}}留空表示保持原 Cookie 不变{{else}}只保存在你的 NAS，使用 AES-GCM 加密{{end}}</span><textarea name="cookie" rows="4" placeholder="uid=...; pass=..." autocomplete="off" spellcheck="false"></textarea></label><p class="muted">U2：登录网页后复制完整 Cookie；若返回 portal.php，通常表示 Cookie 已失效。</p></div>
-<div data-auth-panel="api_key" hidden><label>M-Team API Key <span class="hint">{{if .Editing}}留空表示保持原 API Key 不变{{else}}只保存在你的 NAS，使用 AES-GCM 加密{{end}}</span><input type="password" name="api_key" placeholder="粘贴 Access Token 或 x-api-key: ..." autocomplete="new-password" spellcheck="false"></label><p class="muted">在 M-Team“控制面板 → 实验室 → Access Token”生成；程序通过 <code>x-api-key</code> 调用官方 API，不需要 Cookie。<a href="https://wiki.m-team.cc/zh-tw/api" target="_blank" rel="noreferrer">查看官方说明</a></p></div>
+<div data-auth-panel="api_key" hidden><label>API Key / Access Token <span class="hint">{{if .Editing}}留空表示保持原 API Key 不变{{else}}只保存在你的 NAS，使用 AES-GCM 加密{{end}}</span><input type="password" name="api_key" placeholder="粘贴 Access Token 或 x-api-key: ..." autocomplete="new-password" spellcheck="false"></label><p class="muted">API 型站点不需要 Cookie。M-Team 请在“控制面板 → 实验室 → Access Token”生成，程序会通过 <code>x-api-key</code> 调用官方 API。<a href="https://wiki.m-team.cc/zh-tw/api" target="_blank" rel="noreferrer">查看 M-Team 官方说明</a></p></div>
 </div>
 <div class="form-section"><h3>监控与报警</h3><div class="two-col">
 <label>分享率报警阈值<input type="number" step="0.01" min="0" name="ratio_threshold" value="{{printf "%.2f" .Site.RatioThreshold}}" placeholder="1.00"></label>

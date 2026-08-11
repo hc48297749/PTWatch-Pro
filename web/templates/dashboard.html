@@ -24,6 +24,26 @@
   </div>
 </section>
 
+{{if .Sites}}
+<section class="widget-showcase" aria-labelledby="widget-title">
+  <div class="section-head widget-head"><div><h2 id="widget-title">我的流量 Widget</h2><p>参考移动端卡片设计，左右滑动切换站点。</p></div><span>自适应组件</span></div>
+  <div class="widget-strip" role="list">
+  {{range .Sites}}
+    <article class="traffic-widget {{if eq .Site.LastStatus "error"}}widget-error{{end}}" role="listitem" data-widget-site="{{.Site.ID}}">
+      <div class="widget-sky"></div><div class="widget-hill hill-back"></div><div class="widget-hill hill-front"></div>
+      <div class="widget-brand"><span class="widget-logo">{{initial .Site.Name}}</span><div><strong>{{.Site.Name}}</strong><small>{{if .Stat}}{{if .Stat.Username}}{{.Stat.Username}} · {{end}}{{end}}愿每次刷新都有增长</small></div></div>
+      <span class="widget-state"><i></i>{{if eq .Site.LastStatus "error"}}需检查{{else}}已连接{{end}}</span>
+      <div class="widget-metrics">
+        <div><strong>{{if .Stat}}{{bytes .Stat.Uploaded}}{{else}}—{{end}}</strong><span>总上传量</span></div>
+        <div><strong>{{if .Stat}}{{bytes .Stat.Downloaded}}{{else}}—{{end}}</strong><span>总下载量</span></div>
+      </div>
+      <a class="widget-link" href="{{path "/trends?site=" .Site.ID}}" aria-label="查看 {{.Site.Name}} 趋势"></a>
+    </article>
+  {{end}}
+  </div>
+</section>
+{{end}}
+
 <section class="summary-grid">
   <div class="summary-card up"><span class="summary-icon">↑</span><div><small>今日上传</small><strong>{{if .Summary.TodayKnown}}+{{bytes .Summary.TodayUpload}}{{else}}—{{end}}</strong><em>{{if .Summary.TodayKnown}}所有站点合计{{else}}等待第二次有效采集{{end}}</em></div></div>
   <div class="summary-card down"><span class="summary-icon">↓</span><div><small>今日下载</small><strong>{{if .Summary.TodayKnown}}+{{bytes .Summary.TodayDownload}}{{else}}—{{end}}</strong><em>{{if .Summary.TodayKnown}}所有站点合计{{else}}等待第二次有效采集{{end}}</em></div></div>

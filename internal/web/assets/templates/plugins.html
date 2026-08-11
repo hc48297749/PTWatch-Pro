@@ -1,6 +1,9 @@
 {{define "content"}}
-<section class="page-head"><div><div class="eyebrow">PLUGIN SYSTEM</div><h1>站点插件</h1><p>插件是纯 JSON 解析规则，不执行第三方代码；新增站点无需改主程序。</p></div></section>
-<div class="plugin-grid">{{range .Plugins}}<div class="plugin-card"><div><strong>{{.Name}}</strong><code>{{.ID}}</code></div><p>{{.Description}}</p>{{if .Domains}}<small>{{join .Domains " · "}}</small>{{end}}</div>{{end}}</div>
-<div class="panel form-card"><h3>安装自定义插件</h3><p class="muted">粘贴插件 JSON。ID 只能包含 a-z、0-9、- 和 _。同 ID 会覆盖自定义版本。</p>
-<form method="post" action="{{path "/plugins/install"}}" data-busy="正在安装插件…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><textarea name="plugin_json" rows="14" placeholder='{"id":"newsite","name":"NewSite","fields":{...}}' required></textarea><div class="form-actions"><button class="btn primary">安装插件</button></div></form></div>
+<section class="page-head"><div><div class="eyebrow">PLUGIN SYSTEM</div><h1>插件中心</h1><p>插件架构独立于站点预设，可承载站点采集与后续通知、导出等通用能力。</p></div></section>
+<section class="section-head"><div><h2>站点插件</h2><p>仅这类插件会参与站点自动绑定。</p></div></section>
+<div class="plugin-grid">{{range .Plugins}}{{if eq .Kind "site"}}<div class="plugin-card"><div><strong>{{.Name}}</strong><code>{{.ID}}</code></div><p>{{.Description}}</p><div class="plugin-meta"><span>站点插件</span>{{range .Capabilities}}<span>{{.}}</span>{{end}}</div>{{if .Domains}}<small>{{join .Domains " · "}}</small>{{end}}</div>{{end}}{{end}}</div>
+<section class="section-head"><div><h2>通用插件</h2><p>保留给通知、导出、自动化等非站点能力。</p></div></section>
+<div class="plugin-grid general-plugins">{{range .Plugins}}{{if eq .Kind "general"}}<div class="plugin-card"><div><strong>{{.Name}}</strong><code>{{.ID}}</code></div><p>{{.Description}}</p><div class="plugin-meta"><span>通用插件</span>{{range .Capabilities}}<span>{{.}}</span>{{end}}</div></div>{{end}}{{end}}<div class="plugin-card plugin-placeholder"><strong>扩展接口已就绪</strong><p>安装 <code>kind: general</code> 的 JSON 描述即可注册非站点能力。</p></div></div>
+<div class="panel form-card"><h3>安装自定义插件</h3><p class="muted">旧版未声明 <code>kind</code> 的插件会兼容为 <code>site</code>；通用插件使用 <code>kind: general</code>。</p>
+<form method="post" action="{{path "/plugins/install"}}" data-busy="正在安装插件…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><textarea name="plugin_json" rows="14" placeholder='{"id":"new-plugin","name":"New Plugin","kind":"general","capabilities":["notify.send"]}' required></textarea><div class="form-actions"><button class="btn primary">安装插件</button></div></form></div>
 {{end}}

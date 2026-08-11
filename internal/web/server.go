@@ -16,9 +16,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ptwatchpro/internal/app"
+	"ptwatchpro/internal/logging"
 	"ptwatchpro/internal/model"
 	"ptwatchpro/internal/security"
 	"ptwatchpro/internal/updater"
@@ -42,6 +44,7 @@ type Server struct {
 	mux        *http.ServeMux
 	sessionsMu sync.RWMutex
 	sessions   map[string]session
+	requestSeq atomic.Uint64
 }
 
 //go:embed assets/templates/*.html assets/static/*
@@ -58,6 +61,7 @@ type PageData struct {
 	Flash               string
 	FlashKind           string
 	InitialPasswordHint bool
+	CanGoBack           bool
 
 	Summary       model.DashboardSummary
 	HealthPercent int
@@ -66,6 +70,8 @@ type PageData struct {
 	Site           model.Site
 	Editing        bool
 	Plugins        []model.PluginDescriptor
+	SitePresets    []model.SitePreset
+	SelectedPreset string
 	AllSites       []model.Site
 	SelectedSite   string
 	Days           int
@@ -79,6 +85,7 @@ type PageData struct {
 
 	UpdateStatus   updater.Status
 	UpgradeVersion string
+	LogFile        string
 }
 
 func New(a *app.App, cfg Config) *Server {
@@ -88,7 +95,7 @@ func New(a *app.App, cfg Config) *Server {
 }
 
 func (s *Server) Handler() http.Handler {
-	secured := s.securityHeaders(s.mux)
+	secured := s.observeRequests(s.securityHeaders(s.mux))
 	if s.cfg.BasePath == "" {
 		return secured
 	}
@@ -103,9 +110,113 @@ func (s *Server) Handler() http.Handler {
 	return root
 }
 
+type observedWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+	errorBody   strings.Builder
+}
+
+func (w *observedWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.status = status
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *observedWriter) Write(body []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.status >= 400 && w.errorBody.Len() < 1000 {
+		remaining := 1000 - w.errorBody.Len()
+		if len(body) > remaining {
+			bodyPreview := body[:remaining]
+			_, _ = w.errorBody.Write(bodyPreview)
+		} else {
+			_, _ = w.errorBody.Write(body)
+		}
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func (w *observedWriter) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *observedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (s *Server) observeRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		requestID := fmt.Sprintf("%x-%x", started.UnixMilli(), s.requestSeq.Add(1))
+		w.Header().Set("X-Request-ID", requestID)
+		observed := &observedWriter{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				// HTTP panic 必须在最外层兜住，否则一次模板或处理器异常会直接断开连接。
+				logging.Panic("http", recovered, "request_id", requestID, "method", r.Method, "path", r.URL.Path)
+				if !observed.wroteHeader {
+					http.Error(observed, "服务器内部错误，请在设置页下载日志并提供请求编号："+requestID, http.StatusInternalServerError)
+				}
+				observed.status = http.StatusInternalServerError
+			}
+			if strings.HasPrefix(r.URL.Path, "/static/") && observed.status < 400 {
+				return
+			}
+			attrs := []any{"request_id", requestID, "method", r.Method, "path", r.URL.Path, "status", observed.status, "duration_ms", time.Since(started).Milliseconds()}
+			if observed.status >= 400 && observed.errorBody.Len() > 0 {
+				attrs = append(attrs, "response", shortLogValue(observed.errorBody.String(), 1000))
+			}
+			switch {
+			case observed.status >= 500:
+				logging.Default().Error("HTTP 请求失败", attrs...)
+			case observed.status >= 400:
+				logging.Default().Warn("HTTP 请求异常", attrs...)
+			default:
+				logging.Default().Info("HTTP 请求完成", attrs...)
+			}
+		}()
+		next.ServeHTTP(observed, r)
+	})
+}
+
+func (s *Server) staticHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(r.URL.Path, "/static/")
+		switch name {
+		case "sw.js":
+			// Service Worker 位于 /static，却需要控制整个应用作用域；缺少此响应头时 Safari 会拒绝注册。
+			scope := s.cfg.BasePath + "/"
+			if scope == "" {
+				scope = "/"
+			}
+			w.Header().Set("Service-Worker-Allowed", scope)
+			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		case "manifest.webmanifest":
+			w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+		default:
+			if r.URL.Query().Get("v") != "" {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "public, max-age=604800")
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) routes() {
 	staticFS, _ := fs.Sub(assets, "assets/static")
-	s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
+	s.mux.Handle("GET /static/", s.staticHeaders(http.StripPrefix("/static/", http.FileServer(http.FS(staticFS)))))
+	s.mux.HandleFunc("POST /api/client-log", s.handleClientLog)
 
 	s.mux.HandleFunc("GET /login", s.handleLoginGet)
 	s.mux.HandleFunc("POST /login", s.handleLoginPost)
@@ -139,6 +250,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/trends", s.auth(http.HandlerFunc(s.handleAPITrends)))
 	s.mux.Handle("GET /api/report-data", s.auth(http.HandlerFunc(s.handleAPIReportData)))
 	s.mux.Handle("GET /api/backup/download", s.auth(http.HandlerFunc(s.handleBackupDownload)))
+	s.mux.Handle("GET /api/logs/download", s.auth(http.HandlerFunc(s.handleLogDownload)))
 	s.mux.Handle("POST /api/collect", s.auth(http.HandlerFunc(s.handleRefreshAll)))
 	health := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -165,6 +277,56 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
 		next.ServeHTTP(w, r)
 	})
+}
+
+type clientLogPayload struct {
+	Kind      string `json:"kind"`
+	Message   string `json:"message"`
+	Source    string `json:"source"`
+	Stack     string `json:"stack"`
+	Page      string `json:"page"`
+	UserAgent string `json:"user_agent"`
+	Line      int    `json:"line"`
+	Column    int    `json:"column"`
+}
+
+func shortLogValue(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	runes := []rune(value)
+	if len(runes) > limit {
+		value = string(runes[:limit]) + "…"
+	}
+	return value
+}
+
+func (s *Server) handleClientLog(w http.ResponseWriter, r *http.Request) {
+	// 该接口只记录当前已登录会话的同源错误，不接受跨站日志注入。
+	if _, _, ok := s.getSession(r); !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if fetchSite := strings.ToLower(r.Header.Get("Sec-Fetch-Site")); fetchSite != "" && fetchSite != "same-origin" {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	defer r.Body.Close()
+	var payload clientLogPayload
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&payload); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	logging.Default().Error("前端运行时异常",
+		"kind", shortLogValue(payload.Kind, 40),
+		"message", shortLogValue(payload.Message, 1000),
+		"source", shortLogValue(payload.Source, 500),
+		"stack", shortLogValue(payload.Stack, 5000),
+		"page", shortLogValue(payload.Page, 500),
+		"line", payload.Line, "column", payload.Column,
+		"user_agent", shortLogValue(payload.UserAgent, 500),
+	)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) isHTTPS(r *http.Request) bool {
@@ -246,7 +408,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 }
 
 func (s *Server) baseData(r *http.Request, title, nav string) PageData {
-	d := PageData{Title: title, Nav: nav, Version: app.Version, BasePath: s.cfg.BasePath, Timezone: s.cfg.Timezone}
+	d := PageData{Title: title, Nav: nav, Version: app.Version, BasePath: s.cfg.BasePath, Timezone: s.cfg.Timezone, CanGoBack: nav != "" && nav != "home"}
 	if settings, err := s.app.Store.LoadSettings(); err == nil && settings.Timezone != "" {
 		d.Timezone = settings.Timezone
 	}
@@ -320,6 +482,13 @@ func templateFuncs(base ...string) template.FuncMap {
 		},
 		"json": func(v any) template.JS { b, _ := json.Marshal(v); return template.JS(b) },
 		"join": strings.Join,
+		"initial": func(value string) string {
+			runes := []rune(strings.TrimSpace(value))
+			if len(runes) == 0 {
+				return "P"
+			}
+			return strings.ToUpper(string(runes[0]))
+		},
 	}
 }
 
@@ -556,14 +725,21 @@ func (s *Server) renderSites(w http.ResponseWriter, d PageData, sites []model.Si
 }
 
 func defaultSite() model.Site {
-	return model.Site{PluginID: "generic-nexusphp", Enabled: true, SignMethod: "GET"}
+	return model.Site{PresetID: "generic-other", PluginID: "generic-nexusphp", Enabled: true, SignMethod: "GET"}
 }
 
 func (s *Server) siteFormData(r *http.Request, site model.Site, editing bool) PageData {
 	d := s.baseData(r, map[bool]string{true: "编辑站点", false: "添加站点"}[editing], "sites")
 	d.Site = site
 	d.Editing = editing
-	d.Plugins = s.app.Plugins.List()
+	d.SitePresets = s.app.Plugins.SitePresets()
+	d.SelectedPreset = "generic-other"
+	for _, preset := range d.SitePresets {
+		if (site.PresetID != "" && preset.ID == site.PresetID) || (site.PresetID == "" && preset.PluginID == site.PluginID) {
+			d.SelectedPreset = preset.ID
+			break
+		}
+	}
 	return d
 }
 func (s *Server) handleSiteNewGet(w http.ResponseWriter, r *http.Request) {
@@ -571,11 +747,24 @@ func (s *Server) handleSiteNewGet(w http.ResponseWriter, r *http.Request) {
 }
 func parseFloatForm(v string) float64 { x, _ := strconv.ParseFloat(strings.TrimSpace(v), 64); return x }
 
-func siteFromForm(r *http.Request, existing model.Site) model.Site {
+func (s *Server) siteFromForm(r *http.Request, existing model.Site) model.Site {
 	x := existing
 	x.Name = strings.TrimSpace(r.Form.Get("name"))
 	x.BaseURL = strings.TrimSpace(r.Form.Get("base_url"))
-	x.PluginID = strings.TrimSpace(r.Form.Get("plugin_id"))
+	// 站点预设是用户选择，插件 ID 由服务端绑定，避免前端状态不同步。
+	if preset, ok := s.app.Plugins.GetSitePreset(strings.TrimSpace(r.Form.Get("site_preset"))); ok {
+		x.PresetID = preset.ID
+		x.PluginID = preset.PluginID
+		if x.BaseURL == "" {
+			x.BaseURL = preset.DefaultBaseURL
+		}
+		if x.Name == "" {
+			x.Name = preset.Name
+		}
+	} else {
+		// 兼容旧表单和已经安装的早期自定义插件。
+		x.PluginID = strings.TrimSpace(r.Form.Get("plugin_id"))
+	}
 	x.UserPath = strings.TrimSpace(r.Form.Get("user_path"))
 	x.RatioThreshold = parseFloatForm(r.Form.Get("ratio_threshold"))
 	x.Enabled = r.Form.Get("enabled") == "1"
@@ -587,7 +776,7 @@ func siteFromForm(r *http.Request, existing model.Site) model.Site {
 }
 
 func (s *Server) handleSiteNewPost(w http.ResponseWriter, r *http.Request) {
-	site := siteFromForm(r, defaultSite())
+	site := s.siteFromForm(r, defaultSite())
 	if err := s.app.SaveSite(site, r.Form.Get("cookie"), r.Form.Get("api_key")); err != nil {
 		redirectFlash(w, r, "/sites/new", err.Error(), "error")
 		return
@@ -633,7 +822,7 @@ func (s *Server) handleSiteEditPost(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	site := siteFromForm(r, old)
+	site := s.siteFromForm(r, old)
 	if err := s.app.SaveSite(site, r.Form.Get("cookie"), r.Form.Get("api_key")); err != nil {
 		redirectFlash(w, r, "/sites/"+old.ID+"/edit", err.Error(), "error")
 		return
@@ -786,6 +975,17 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
+func (s *Server) handleLogDownload(w http.ResponseWriter, r *http.Request) {
+	path := logging.Path(s.app.Store.Dir())
+	if _, err := os.Stat(path); err != nil {
+		http.Error(w, "日志文件尚未生成", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Disposition", `attachment; filename="ptwatch.jsonl"`)
+	http.ServeFile(w, r, path)
+}
+
 func (s *Server) handlePlugins(w http.ResponseWriter, r *http.Request) {
 	d := s.baseData(r, "插件", "plugins")
 	d.Plugins = s.app.Plugins.List()
@@ -814,6 +1014,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Settings = st
 	d.UpdateStatus = updater.CurrentStatus(s.app.Store.Dir())
+	d.LogFile = logging.Path(s.app.Store.Dir())
 	s.render(w, "settings.html", d)
 }
 func atoiDefault(v string, def int) int {

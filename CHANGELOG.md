@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+- 新增全局结构化日志、HTTP/后台任务 panic 保护、前端异常上报与日志下载。
+- 修复 iOS 主屏 PWA 升级重启白屏，并完整适配安全区与新版顶栏。
+- 优化 U2 慢响应、临时网关错误、Cookie UID 直达详情页及 Username/UID 解析。
+- 站点预设改为可搜索选择并自动绑定插件；插件增加 site/general 类型与能力声明。
+- 新增移动端流量 Widget 卡片组件。
+
 ## 2.1.1
 
 - Added an official M-Team API adapter using encrypted Access Tokens and the `x-api-key` header.

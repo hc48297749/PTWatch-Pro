@@ -1,6 +1,9 @@
 {
   "id": "lajidui",
   "name": "LaJiDui（垃圾堆）",
+  "kind": "site",
+  "adapter": "nexusphp",
+  "capabilities": ["site.collect", "site.signin"],
   "description": "LaJiDui 预置模板，继承通用 NexusPHP 规则。",
   "domains": [
     "lajidui.top",

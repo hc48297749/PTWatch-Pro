@@ -749,6 +749,25 @@ func (s *Store) InstallPluginJSON(id string, raw []byte) error {
 	if desc.Name == "" {
 		return errors.New("plugin name required")
 	}
+	kind := strings.ToLower(strings.TrimSpace(desc.Kind))
+	if kind == "" {
+		kind = model.PluginKindSite
+	}
+	if kind != model.PluginKindSite && kind != model.PluginKindGeneral {
+		return errors.New("plugin kind must be site or general")
+	}
+	if kind == model.PluginKindSite {
+		auth := strings.ToLower(strings.TrimSpace(desc.AuthMethod))
+		if auth == "" {
+			auth = model.AuthMethodCookie
+		}
+		if auth != model.AuthMethodCookie && auth != model.AuthMethodAPIKey {
+			return errors.New("site plugin auth_method must be cookie or api_key")
+		}
+		if auth == model.AuthMethodAPIKey && strings.TrimSpace(desc.Adapter) == "" && desc.ID != "mteam" {
+			return errors.New("api_key site plugin requires an adapter")
+		}
+	}
 	path := filepath.Join(s.dir, "plugins", id+".json")
 	return atomicWrite(path, raw, 0600)
 }

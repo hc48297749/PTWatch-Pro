@@ -5,15 +5,21 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#f6f9fc">
   <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="PTWatch">
   <title>{{if .Title}}{{.Title}} · {{end}}PTWatch Pro</title>
   <link rel="manifest" href="{{path "/static/manifest.webmanifest"}}">
   <link rel="icon" href="{{path "/static/icon.svg"}}" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{path "/static/icon-180.png"}}">
   <link rel="stylesheet" href="{{path "/static/fonts.css"}}?v={{.Version}}">
   <link rel="stylesheet" href="{{path "/static/app.css"}}?v={{.Version}}">
-  <script>window.PTW_BASE={{json .BasePath}};window.PTW_TZ={{json .Timezone}};document.documentElement.dataset.theme=localStorage.getItem("ptw-theme")||"light";</script>
+  <script>window.PTW_BASE={{json .BasePath}};window.PTW_TZ={{json .Timezone}};window.PTW_VERSION={{json .Version}};window.__PTW_BOOT_ERRORS=[];addEventListener("error",e=>window.__PTW_BOOT_ERRORS.push({kind:"error",message:e.message||"资源加载失败",source:e.filename||e.target?.src||e.target?.href||"",line:e.lineno||0,column:e.colno||0,stack:e.error?.stack||""}),true);try{document.documentElement.dataset.theme=localStorage.getItem("ptw-theme")||"light"}catch(_){document.documentElement.dataset.theme="light"}</script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="topbar"><div class="topbar-inner">
+    {{if .Authenticated}}{{if .CanGoBack}}<button type="button" class="header-back" onclick="PTW.goBack()" aria-label="返回上一页">‹</button>{{else}}<span class="header-back placeholder" aria-hidden="true">‹</span>{{end}}{{else}}<span class="header-back placeholder" aria-hidden="true"></span>{{end}}
     <a class="brand" href="{{path "/"}}">
       <span class="brand-mark">P</span><span>PTWatch</span><span class="pro">PRO</span>
     </a>
@@ -27,14 +33,14 @@
       <a class="{{if eq .Nav "settings"}}active{{end}}" href="{{path "/settings"}}">⚙ 设置</a>
     </nav>
     <div class="top-actions">
-      <button type="button" class="btn ghost compact theme-toggle" onclick="PTW.toggleTheme()">◐ <span>主题</span></button>
+      <button type="button" class="icon-btn theme-toggle" onclick="PTW.toggleTheme()" aria-label="切换明暗主题">◐ <span>主题</span></button>
       <form method="post" action="{{path "/logout"}}" class="inline">
         <input type="hidden" name="_csrf" value="{{.CSRF}}">
-        <button class="icon-btn" title="退出">↪</button>
+        <button class="icon-btn" title="退出" aria-label="退出登录">↪</button>
       </form>
     </div>
     {{end}}
-  </header>
+  </div></header>
 
   <main class="page">
     {{if .Flash}}<div class="flash {{.FlashKind}}">{{.Flash}}</div>{{end}}

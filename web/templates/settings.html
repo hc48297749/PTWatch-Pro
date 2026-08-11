@@ -1,5 +1,5 @@
 {{define "content"}}
-<section class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>系统设置</h1><p>Bark 推送、自动采集、每日统计、安全与备份。</p></div></section>
+<section class="page-head"><div><div class="eyebrow">SETTINGS</div><h1>系统设置</h1><p>Bark 推送、自动采集、运行日志、安全、备份与升级。</p></div></section>
 <div class="settings-grid">
 <form method="post" action="{{path "/settings/general"}}" class="form-card"><input type="hidden" name="_csrf" value="{{.CSRF}}"><h3>自动任务</h3>
 <div class="two-col"><label>采集周期（分钟）<input type="number" min="1" max="1440" name="collection_minutes" value="{{.Settings.CollectionMinutes}}"></label><label>历史保留（天）<input type="number" min="7" max="3650" name="history_retention_days" value="{{.Settings.HistoryRetentionDays}}"></label></div>
@@ -18,6 +18,8 @@
 <label>当前密码<input type="password" name="current_password" required></label><label>新密码<input type="password" name="new_password" minlength="8" required></label><button class="btn primary">修改密码</button></form>
 
 <div class="form-card"><h3>数据备份</h3><p class="muted">生成可在 Windows 与 Docker 间互相恢复的 ZIP。</p><form method="post" action="{{path "/settings/backup"}}" data-busy="正在创建备份…"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="btn secondary">立即备份</button></form><a class="btn ghost" href="{{path "/api/backup/download"}}">下载完整备份</a><small>备份目录：<code>data/backups/</code></small></div>
+
+<div class="form-card"><h3>运行日志</h3><p class="muted">后端异常、HTTP 请求、采集失败与 iOS 前端错误会统一写入 JSONL 日志。</p><a class="btn secondary" href="{{path "/api/logs/download"}}">下载当前日志</a><small>日志文件：<code>{{.LogFile}}</code></small></div>
 
 <div class="form-card"><h3>系统升级</h3><p class="muted">当前版本 <strong>v{{.Version}}</strong> · {{.UpdateStatus.OS}}/{{.UpdateStatus.Arch}}</p>
 {{if .UpdateStatus.Managed}}

@@ -5,6 +5,8 @@ package platform
 import (
 	"context"
 	"golang.org/x/sys/windows/svc"
+
+	"ptwatchpro/internal/logging"
 )
 
 func IsService() bool { v, _ := svc.IsWindowsService(); return v }
@@ -15,7 +17,10 @@ func (h handler) Execute(_ []string, req <-chan svc.ChangeRequest, changes chan<
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	changes <- svc.Status{State: svc.StartPending}
-	go func() { done <- h.run(ctx) }()
+	go func() {
+		// Windows 服务回调运行在独立协程，异常必须转换为服务退出码并写入统一日志。
+		done <- logging.Protect("windows-service", func() error { return h.run(ctx) })
+	}()
 	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for {
 		select {

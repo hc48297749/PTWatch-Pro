@@ -1,6 +1,9 @@
 {
   "id": "generic-nexusphp",
   "name": "通用 NexusPHP",
+  "kind": "site",
+  "adapter": "nexusphp",
+  "capabilities": ["site.collect", "site.signin"],
   "description": "通用 NexusPHP 账户数据解析器，可通过站点表单覆盖用户详情路径和签到路径。",
   "auth_method": "cookie",
   "domains": [],
@@ -10,6 +13,7 @@
   ],
   "fields": {
     "username": [
+      "(?is)<h1[^>]*>\\s*([^<]{2,40}?)\\s*(?:的(?:详细资料|詳細資料)|Profile)\\s*</h1>",
       "(?is)(?:用户名|用户(?:名)?|Username)\\s*[:：]?\\s*</?[^>]*>*\\s*([A-Za-z0-9_.\\-\\u4e00-\\u9fff]{2,40})"
     ],
     "uploaded": [
@@ -34,7 +38,8 @@
       "(?is)(?:用户等级|等级|Class|User Class)\\s*[:：]?\\s*(?:</?[^>]+>\\s*){0,4}([^<\\n]{1,40})"
     ],
     "uid": [
-      "(?i)(?:userdetails\\.php\\?id=|/users?/)([0-9]+)"
+      "(?i)(?:userdetails\\.php\\?id=|/users?/)([0-9]+)",
+      "(?i)data-(?:user-)?id=[\"']([0-9]+)[\"']"
     ]
   }
 }
